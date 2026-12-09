@@ -1,0 +1,97 @@
+import { QueryTypes } from 'sequelize';
+import { Branch, Ride, sequelize } from '../models/index.js';
+import { eligibleDrivers } from '../services/dispatch.js';
+import { notify } from '../services/fcm.js';
+import { emitUser } from '../services/socket.js';
+import { positive, wrap, fail } from '../utils/http.js';
+import { validPoint } from '../utils/geo.js';
+
+const live = new Set(['ASSIGNED','ARRIVING','IN_PROGRESS']);
+const fields = 'id, sender_id AS senderId, body, created_at AS createdAt, read_at AS readAt';
+const select = (sql,replacements,transaction) => sequelize.query(sql,{type:QueryTypes.SELECT,replacements,transaction});
+
+async function participants(req, transaction) {
+  const ride = await Ride.findByPk(positive(req.params.id),transaction ? {transaction,lock:transaction.LOCK.UPDATE} : {});
+  if (!ride || !ride.customerId || !ride.assignedDriverId ||
+      !['CUSTOMER','DRIVER'].includes(req.user.role) ||
+      (req.user.role==='CUSTOMER'?ride.customerId:ride.assignedDriverId)!==req.user.id)
+    fail(404,'Ride conversation unavailable');
+  return {ride, mine:req.user.id, peer:req.user.role==='CUSTOMER'?ride.assignedDriverId:ride.customerId};
+}
+
+export const nearby = wrap(async(req,res)=>{
+  const branch = await Branch.findByPk(positive(req.query.branchId));
+  if (!branch?.active) fail(404,'Branch unavailable');
+  const point = {lat:Number(req.query.lat),lng:Number(req.query.lng)};
+  if (!req.query.lat || !req.query.lng || !validPoint(point)) fail(400,'Pickup coordinates required');
+  // Aggregate over a fixed area so small changes to the query cannot refine a location.
+  const pickup={lat:Math.round(point.lat*20)/20,lng:Math.round(point.lng*20)/20};
+  const category = String(req.query.vehicleType || 'SEDAN');
+  if (!/^[A-Z_]{2,32}$/.test(category)) fail(400,'Invalid vehicle category');
+  const drivers = await eligibleDrivers({branchId:branch.id,pickup,service:'LOCAL',vehicleType:category,id:0});
+  res.set('Cache-Control','private, no-store');
+  res.json({availability:drivers.length===0?'NONE':drivers.length<4?'LIMITED':'AVAILABLE'});
+});
+
+export const messages = wrap(async(req,res)=>{
+  const {ride,mine,peer} = await participants(req);
+  const pair = {ride:ride.id,mine,peer};
+  const rows = await select(`SELECT ${fields} FROM ride_messages WHERE ride_id=:ride
+    AND ((sender_id=:mine AND recipient_id=:peer) OR (sender_id=:peer AND recipient_id=:mine))
+    AND id < :before ORDER BY id DESC LIMIT 50`,{...pair,before:req.query.before?positive(req.query.before):4294967296});
+  const [count] = await select('SELECT COUNT(*) AS total FROM ride_messages WHERE ride_id=:ride AND sender_id=:peer AND recipient_id=:mine AND read_at IS NULL',pair);
+  res.set('Cache-Control','private, no-store');
+  res.json({messages:rows.reverse().map(row=>({...row,mine:row.senderId===mine})),unread:Number(count.total),writable:live.has(ride.status)});
+});
+
+export const send = wrap(async(req,res)=>{
+  const {clientId} = req.body;
+  const body = typeof req.body.body==='string'?req.body.body.trim():'';
+  if (!body || body.length>1000 || typeof clientId!=='string' || !/^[A-Za-z0-9_-]{16,64}$/.test(clientId)) fail(400,'Provide a message and a valid request ID');
+  const {row,mine,peer,rideId,created} = await sequelize.transaction(async transaction=>{
+    const {ride,mine,peer} = await participants(req,transaction);
+    const values = {ride:ride.id,mine,peer,clientId,body};
+    const lookup = () => select(`SELECT ${fields}, recipient_id AS recipientId FROM ride_messages WHERE ride_id=:ride AND sender_id=:mine AND client_id=:clientId`,values,transaction);
+    const [existing] = await lookup();
+    if (existing) {
+      if (existing.body!==body || existing.recipientId!==peer) fail(409,'Message request already used');
+      return {row:existing,mine,peer,rideId:ride.id,created:false};
+    }
+    if (!live.has(ride.status)) fail(409,'Messaging is closed for this ride');
+    await sequelize.query('INSERT INTO ride_messages (ride_id,sender_id,recipient_id,client_id,body) VALUES (:ride,:mine,:peer,:clientId,:body)',{replacements:values,transaction});
+    const [row] = await lookup();
+    return {row,mine,peer,rideId:ride.id,created:true};
+  });
+  if (created) {
+    emitUser(peer,'ride.message',{rideId});
+    notify(peer,'New ride message','Open the ride to read your message.',{rideId,type:'ride.message'})
+      .catch(error=>console.error('Ride message notification failed',error.name));
+  }
+  const {recipientId,...data} = row;
+  res.status(created?201:200).json({...data,mine:data.senderId===mine});
+});
+
+export const markRead = wrap(async(req,res)=>{
+  const {ride,mine,peer} = await participants(req);
+  await sequelize.query('UPDATE ride_messages SET read_at=CURRENT_TIMESTAMP() WHERE ride_id=:ride AND sender_id=:peer AND recipient_id=:mine AND id <= :id AND read_at IS NULL',
+    {replacements:{ride:ride.id,mine,peer,id:positive(req.body.throughId)}});
+  res.sendStatus(204);
+});
+
+export const retryDispatch = wrap(async(req,res)=>{
+  const ride=await Ride.findByPk(positive(req.params.id));
+  if (!ride || ride.customerId!==req.user.id) fail(404,'Ride unavailable');
+  const {dispatch}=await import('../services/dispatch.js');
+  await dispatch(ride.id,{retry:true});
+  res.json({status:(await ride.reload()).status});
+});
+
+export const reportIssue = wrap(async(req,res)=>{
+  const ride=await Ride.findByPk(positive(req.params.id));
+  if (!ride || ride.customerId!==req.user.id || !['COMPLETED','CANCELLED'].includes(ride.status)) fail(404,'Ride unavailable');
+  const message=typeof req.body.message==='string'?req.body.message.trim():'';
+  if (message.length<8 || message.length>500) fail(400,'Describe the issue in 8 to 500 characters');
+  const {RideEvent}=await import('../models/index.js');
+  await RideEvent.create({rideId:ride.id,actorId:req.user.id,event:'CUSTOMER_REPORTED_ISSUE',message});
+  res.status(201).json({reported:true});
+});

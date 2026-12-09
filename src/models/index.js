@@ -3,6 +3,7 @@ import makeUser from './User.js';
 import makeBranch from './Branch.js';
 import makePricingRule from './PricingRule.js';
 import makeLocalPackage from './LocalPackage.js';
+import makeOutstationPlan from './OutstationPlan.js';
 import makeDriverProfile from './DriverProfile.js';
 import makeCustomerProfile from './CustomerProfile.js';
 import makeVehicle from './Vehicle.js';
@@ -32,6 +33,7 @@ export const User = makeUser(sequelize);
 export const Branch = makeBranch(sequelize);
 export const PricingRule = makePricingRule(sequelize);
 export const LocalPackage = makeLocalPackage(sequelize);
+export const OutstationPlan = makeOutstationPlan(sequelize);
 export const DriverProfile = makeDriverProfile(sequelize);
 export const CustomerProfile = makeCustomerProfile(sequelize);
 export const Vehicle = makeVehicle(sequelize);
@@ -68,3 +70,11 @@ import makeDriverMonthlyMark from './DriverMonthlyMark.js';
 export const DriverMonthlyMark = makeDriverMonthlyMark(sequelize);
 import makeStaffDocument from './StaffDocument.js';
 export const StaffDocument = makeStaffDocument(sequelize);
+
+import Sequelize from 'sequelize';
+const { DataTypes } = Sequelize;
+export const CustomerSession = sequelize.define('CustomerSession', {
+  id:{type:DataTypes.CHAR(36),primaryKey:true}, userId:{type:DataTypes.INTEGER,allowNull:false},
+  version:{type:DataTypes.INTEGER,allowNull:false}, generation:{type:DataTypes.INTEGER.UNSIGNED,allowNull:false},
+  tokenHash:{type:DataTypes.CHAR(64),allowNull:false}, expiresAt:{type:DataTypes.DATE,allowNull:false}, revokedAt:DataTypes.DATE,
+}, {tableName:'customer_sessions',indexes:[{fields:['user_id','revoked_at']}]});

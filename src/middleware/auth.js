@@ -1,11 +1,14 @@
 import jwt from "jsonwebtoken";
-import { User } from "../models/index.js";
+import { verifyAccess } from "../services/customerSessions.js";
 import { fail, wrap } from "../utils/http.js";
 
 const auth=wrap(async(req,res,next)=>{
  const token=/^Bearer (.+)$/i.exec(req.headers.authorization||'')?.[1];if(!token)fail(401,'Authentication required');
- let payload;try{payload=jwt.verify(token,process.env.JWT_SECRET)}catch{fail(401,'Invalid or expired session')}
- const u=await User.findByPk(payload.sub);if(!u||!u.active||u.tokenVersion!==payload.ver)fail(401,'Session is no longer valid');
+ let payload;
+ try { payload=jwt.verify(token,process.env.JWT_SECRET,{algorithms:['HS256']}) }
+ catch(error) { fail(401,'Sign in again to continue.',error.name==='TokenExpiredError'?'ACCESS_EXPIRED':'SESSION_INVALID') }
+ const u=await verifyAccess(payload);
+ req.sessionId=payload.sid;
  if(u.mustChangePassword && !['/api/auth/me', '/api/auth/change-password', '/api/auth/logout-all'].includes(req.originalUrl.split('?')[0]))fail(403,'Change your temporary password before continuing');
  req.user=u;next();
 });

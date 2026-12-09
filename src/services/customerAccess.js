@@ -31,10 +31,17 @@ export async function branchCustomerIds(branchId) {
   return [...new Set([...profiles.map(r => r.userId), ...rides.map(r => r.customerId)].map(Number).filter(Boolean))];
 }
 
-export async function findCustomerByPhone(value) {
+export async function findCustomerByPhone(value, transaction) {
   const variants = phoneVariants(value);
   if (!variants.length) return null;
-  const matched = await User.findAll({ where: { mobile: { [Op.in]: variants } }, attributes: ['id', 'name', 'mobile', 'role', 'active'], limit: 3 });
+  const matched = await User.findAll({ where: { mobile: { [Op.in]: variants } }, attributes: [
+    'id',
+    'name',
+    'mobile',
+    'role',
+    'active',
+    'tokenVersion'
+], transaction, limit: 3 });
   if (matched.length > 1) fail(409, 'Multiple accounts share equivalent phone formats. Resolve duplicate identities before booking.');
   return matched[0] || null;
 }

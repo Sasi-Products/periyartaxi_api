@@ -7,7 +7,10 @@ export default (sequelize) => {
   code: { type: DataTypes.STRING(32), allowNull: false, unique: true },
   centerLat: DataTypes.DOUBLE,
   centerLng: DataTypes.DOUBLE,
-  polygon: {type: DataTypes.JSON, defaultValue: []},
+  depotLat: DataTypes.DOUBLE,
+  depotLng: DataTypes.DOUBLE,
+  depotAddress: DataTypes.STRING(500),
+  polygon: {type: DataTypes.JSON, defaultValue: [], get() { const value=this.getDataValue("polygon"); return typeof value==="string" ? JSON.parse(value) : value; }},
   active: {type: DataTypes.BOOLEAN, defaultValue: true}
  }, { sequelize, modelName: 'Branch', tableName: 'branches' });
  return Branch;

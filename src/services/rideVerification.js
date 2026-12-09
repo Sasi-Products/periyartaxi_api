@@ -12,6 +12,7 @@ export function passengerMobile(ride, customer) {
   let meta=ride.metadata||{};
   if(typeof meta==='string'){try{meta=JSON.parse(meta)}catch{meta={}}}
   if(meta.passengerNoPhone===true)return null;
+  if(meta.bookingChannel==='APP'&&meta.bookedForOthers!==true&&customer?.mobile)return customer.mobile;
   const fromTrip = String(ride.guestMobile || '').trim();
   return /^\+?[0-9]{10,15}$/.test(fromTrip) ? fromTrip : (String(customer?.mobile || '').trim() || null);
 }
@@ -32,12 +33,13 @@ export async function issueRideOtp(ride, stage, requestedBy) {
   const code = String(crypto.randomInt(100000,1000000));
   // Never include OTP in the API response, ride JSON, audit logs, or operator UI.
   await sendSms(mobile, code);
+  const issuedAt = new Date();
   const values = {
     rideId:ride.id,stage,codeHash:await bcrypt.hash(code,10),destinationHint:maskedMobile(mobile),
-    issuedAt:new Date(),expiresAt:new Date(Date.now()+OTP_LIFETIME_MS),usedAt:null,attempts:0,requestedBy,
+    issuedAt,expiresAt:new Date(issuedAt.getTime()+OTP_LIFETIME_MS),usedAt:null,attempts:0,requestedBy,
   };
   if (existing) await existing.update(values); else await RideOtp.create(values);
-  return { stage, destinationHint: maskedMobile(mobile), expiresInSeconds: OTP_LIFETIME_MS/1000 };
+  return { stage, issuedAt, destinationHint: maskedMobile(mobile), expiresInSeconds: OTP_LIFETIME_MS/1000 };
 }
 export async function verifyAndConsumeOtp(rideId, stage, entered, transaction) {
   if (!/^\d{6}$/.test(String(entered || ''))) fail(403,'Enter the passenger’s 6-digit OTP');

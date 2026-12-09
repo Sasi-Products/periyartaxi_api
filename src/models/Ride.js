@@ -1,6 +1,17 @@
 import _pkg_sequelize from "sequelize";
 const { Model, DataTypes } = _pkg_sequelize;
-class Ride extends Model {}
+class Ride extends Model {
+  toJSON() {
+    const data = super.toJSON();
+    delete data.bookingRequestKey;
+    delete data.bookingRequestHash;
+    return data;
+  }
+}
+const pointField = (name, allowNull = true) => ({
+  type: DataTypes.JSON, allowNull,
+  get() { const value = this.getDataValue(name); return typeof value === 'string' ? JSON.parse(value) : value; }
+});
 const jsonValue = name => ({
   type: DataTypes.JSON,
   defaultValue: {},
@@ -22,8 +33,14 @@ export default (sequelize) => {
   vehicleType: DataTypes.STRING(40),
   customerVehicle: jsonValue('customerVehicle'),
   requiredDrivers: {type: DataTypes.INTEGER, defaultValue:1},
-  pickup: {type: DataTypes.JSON,allowNull:false},
-  dropoff: DataTypes.JSON,
+  pickup: pointField('pickup',false),
+  dropoff: pointField('dropoff'),
+  actualDropoff: pointField('actualDropoff'),
+  depotEmptyPickupKm: DataTypes.DECIMAL(10,2),
+  depotPassengerKm: DataTypes.DECIMAL(10,2),
+  depotEmptyReturnKm: DataTypes.DECIMAL(10,2),
+  depotBillableKm: DataTypes.DECIMAL(10,2),
+  depotDistanceStatus: DataTypes.STRING(64),
   pickupAddress: DataTypes.TEXT,
   dropoffAddress: DataTypes.TEXT,
   distanceKm: DataTypes.FLOAT,
@@ -44,7 +61,13 @@ export default (sequelize) => {
   cancelReason: DataTypes.TEXT,
   createdBy: DataTypes.INTEGER.UNSIGNED,
   notes: DataTypes.TEXT,
+  bookingRequestKey: DataTypes.STRING(64),
+  bookingRequestHash: DataTypes.STRING(64),
+  stops: pointField('stops'),
+  paymentPreference: DataTypes.STRING(12),
+  openDestination: {type:DataTypes.BOOLEAN,allowNull:false,defaultValue:false},
+  routeRevision: {type:DataTypes.INTEGER.UNSIGNED,allowNull:false,defaultValue:0},
   metadata: jsonValue('metadata')
- }, { sequelize, modelName: 'Ride', tableName: 'rides' });
+ }, { sequelize, modelName: 'Ride', tableName: 'rides', indexes:[{name:'rides_creator_request',unique:true,fields:['created_by','booking_request_key']}] });
  return Ride;
 };

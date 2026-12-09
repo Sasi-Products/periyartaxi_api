@@ -5,8 +5,10 @@ import { wrap, fail, positive } from '../utils/http.js';
 import { branchGuard, hasPermission } from '../middleware/auth.js';
 import { issueRideOtp, passengerMobile } from '../services/rideVerification.js';
 import { addTripGpsSample } from '../services/tripTracking.js';
-import { tripTiming } from '../services/rideTiming.js';
+import { tripTiming, calculateWaits } from '../services/rideTiming.js';
 import { recalculate } from '../services/rideFinance.js';
+import { validPoint } from '../utils/geo.js';
+import { DEPOT_MODE } from '../services/depotDistance.js';
 import { audit } from '../services/audit.js';
 
 export async function evidenceAccess(req,ride,action = false) {
@@ -24,6 +26,13 @@ export async function evidenceAccess(req,ride,action = false) {
 }
 export const timing = wrap(async(req,res) => {
   const ride=await Ride.findByPk(positive(req.params.id));await evidenceAccess(req,ride);
+  if(req.query.summary==='1'){
+    const end=ride.endedAt || new Date();
+    if(!ride.startedAt)return res.json({runningSeconds:0,approvedWaitingSeconds:0});
+    const intervals=await RideWaitInterval.findAll({where:{rideId:ride.id,status:'APPROVED'}});
+    const {approvedWaitingSeconds}=calculateWaits(intervals,ride.startedAt,end);
+    return res.json({runningSeconds:Math.max(0,(end-new Date(ride.startedAt))/1000-approvedWaitingSeconds),approvedWaitingSeconds});
+  }
   const result=await tripTiming(ride);
   const waits=await RideWaitInterval.findAll({where:{rideId:ride.id},order:[['id','ASC']]});
   res.json({ ...result, waits, pricing: ride.metadata?.timing || null });
@@ -115,4 +124,27 @@ export const verifyDistance = wrap(async(req,res) => {
   await audit(req,'TRIP_DISTANCE_VERIFIED','Ride',ride.id,{distance:prev.verifiedDistanceKm??null},{distanceKm:verifiedDistanceKm,reason,...readings});
   if(ride.status==='COMPLETED')await recalculate(ride);
   res.json({verifiedDistanceKm,ride});
+});
+
+// Admin-confirmed change of passenger's actual final drop (for early drop-offs
+// or destinations different from the original quote). Never accept a manually
+// typed return kilometre figure: re-route from the new point to the depot.
+export const updateActualDropoff = wrap(async(req,res) => {
+  const ride=await Ride.findByPk(positive(req.params.id));
+  if(!['SUPER_ADMIN','ADMIN'].includes(req.user.role))fail(403,'Operator only');
+  await evidenceAccess(req,ride,true);
+  if(ride.service!=='OUTSTATION'||ride.quote?.estimate?.depotDistance?.mode!==DEPOT_MODE)fail(409,'Depot drop-off adjustment is only available for new Outstation trips');
+  if(!['IN_PROGRESS','COMPLETED'].includes(ride.status))fail(409,'Trip must be running or completed');
+  const p=req.body.actualDropoff;
+  if(!validPoint(p))fail(400,'Choose the actual drop location on the map');
+  const reason=meaningful(req.body.reason,12);
+  const before=ride.actualDropoff||null;
+  const next={lat:Number(p.lat),lng:Number(p.lng)};
+  const metadata=typeof ride.metadata==='string'?JSON.parse(ride.metadata||'{}'):{...(ride.metadata||{})};
+  delete metadata.depotReturnRoute;
+  await ride.update({actualDropoff:next,metadata:{...metadata,actualDropoffApprovedBy:req.user.id,actualDropoffReason:reason}});
+  await audit(req,'OUTSTATION_ACTUAL_DROPOFF_UPDATED','Ride',ride.id,before,{actualDropoff:next,reason});
+  let settlement=null;
+  if(ride.status==='COMPLETED')settlement=await recalculate(ride);
+  res.json({ride,settlement});
 });

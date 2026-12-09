@@ -1,0 +1,13 @@
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+import {auth,role,adminOnly} from '../middleware/auth.js';
+import * as c from '../controllers/rewardsController.js';
+const router=express.Router();
+router.use(auth,(_req,res,next)=>{res.set('Cache-Control','private, no-store');next()});
+router.get('/',role('CUSTOMER'),rateLimit({windowMs:60000,limit:60,keyGenerator:req=>String(req.user.id)}),c.customer);
+router.get('/admin',adminOnly('rewards.view'),c.admin);
+router.put('/admin/settings',adminOnly('rewards.manage'),c.settings);
+router.post('/admin/campaigns',adminOnly('rewards.manage'),c.campaign);
+router.put('/admin/campaigns/:id',adminOnly('rewards.manage'),c.campaign);
+router.post('/admin/customers/:id/adjust',adminOnly('rewards.manage'),c.adjustment);
+export default router;

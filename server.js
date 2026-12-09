@@ -18,7 +18,7 @@ async function startServer() {
   await sequelize.authenticate();
   console.log("MySQL connected");
 
-  const port = Number(process.env.PORT || 8080);
+  const port = Number(process.env.PORT || 8081);
 
   server.listen(port, () => {
     console.log(`Periyar Taxi API on port ${port}`);

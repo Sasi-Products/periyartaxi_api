@@ -13,7 +13,7 @@ export default (sequelize) => {
   salaryType: {type: DataTypes.ENUM('MONTHLY','DAILY','PER_TRIP','HOURLY'),defaultValue:'MONTHLY'},
   salaryRate: {type: DataTypes.DECIMAL(12,2),defaultValue:0},
   active: { type: DataTypes.BOOLEAN, defaultValue: true },
-  tokenVersion: { type: DataTypes.INTEGER, defaultValue: 0 },
+  tokenVersion: { type: DataTypes.INTEGER, defaultValue: 0, get() { return this.getDataValue("tokenVersion") ?? 0; } },
   mustChangePassword: { type: DataTypes.BOOLEAN, defaultValue: false },
   verifiedAt: DataTypes.DATE
  }, { sequelize, modelName: 'User', tableName: 'users' });

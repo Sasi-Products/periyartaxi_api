@@ -29,6 +29,8 @@ export function resolveDistance(ride, timing, metadata = {}) {
   if (Number.isFinite(Number(manual)) && manual !== null && manual !== undefined && Number(manual) >= 0 && metadata.distanceApprovedBy) {
     return { distanceKm: Number(manual), distanceSource: 'OPERATOR_ODOMETER', provisional: false };
   }
+  if (metadata.settlementMode==='CUSTOMER_ROUTE')
+    return {distanceKm:Number(ride.distanceKm||0),distanceSource:'ROUTE_ESTIMATE',provisional:true};
   // Do not publish an incomplete GPS trail as precise distance.
   if (timing.gpsCoverage >= 0.90 && timing.sampleCount >= 3 && timing.gpsDistanceKm > 0) {
     return { distanceKm: timing.gpsDistanceKm, distanceSource: 'GPS_MEASURED', provisional: false };

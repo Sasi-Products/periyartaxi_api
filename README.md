@@ -53,7 +53,7 @@ Main entry point `server.js`; Express app `src/index.js`; DB at `src/config/dbCo
 ## Critical provider settings
 
 - Google: `GOOGLE_MAPS_SERVER_KEY` restricted to **Routes API**, from a billing-enabled Google Cloud project. The separate browser API key is in frontend `.env`. The polygon editor does not use retired DrawingManager.
-- SMS: configure `MSG91_AUTH_KEY`, `MSG91_FLOW_ID` and `MSG91_SENDER_ID` to correspond to the approved DLT Flow variable (`OTP` is used by the included adapter). Development-only console OTP logs require `OTP_DEV_MODE=true` and `NODE_ENV!=production`.
+- SMS: configure `MSG91_AUTH_KEY`, `MSG91_FLOW_ID` and `MSG91_SENDER_ID` to correspond to the approved DLT Flow variable (`OTP` is used by the included adapter). Use the isolated recovery test provider for synthetic SMS. Set `OTP_DEV_MODE=false` for provider delivery.
 - Razorpay: set key ID, key secret and webhook secret. Webhook URL: `https://YOUR_API_DOMAIN/api/payments/webhook`. Select relevant captured-payment events.
 - Firebase: `FIREBASE_SERVICE_ACCOUNT_PATH` points to private Firebase service-account JSON **outside public web directory**.
 - CORS: `CORS_ORIGINS` comma-delimited permitted frontend HTTPS origins.

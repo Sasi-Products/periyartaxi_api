@@ -11,6 +11,7 @@ export function phoneVariants(value) {
   const digits = normalizedPhone(value);
   if (!digits) return [];
   const variants = [String(value).replace(/\s/g, '')];
+  if (digits.length !== 10) variants.push(digits,`+${digits}`);
   if (digits.length === 10) variants.push(`+91${digits}`, `91${digits}`);
   if (digits.length === 12 && digits.startsWith('91')) variants.push(digits.slice(2), digits, `+${digits}`);
   return [...new Set(variants)];

@@ -1,0 +1,10 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.55 system-ui, sans-serif; color: #242424; background: #f5f6f4; }
+main { max-width: 32rem; margin: min(8vh, 3rem) auto; padding: clamp(1.2rem, 6vw, 2rem); background: white; border-radius: 1rem; }
+.brand { display: inline-block; padding: .3rem .7rem; margin: 0; border-radius: .5rem; background: #fbc900; font-weight: 700; }
+h1 { font-size: 1.65rem; margin: 1.2rem 0 .3rem; }
+ol { padding-left: 1.45rem; }
+li { padding: .3rem 0; }
+li[aria-current] { font-weight: 700; color: #086743; }
+.note { font-size: .9rem; color: #4d514d; border-top: 1px solid #e2e5e0; margin-top: 1.5rem; padding-top: 1rem; }
+a { color: #07593b; }

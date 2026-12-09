@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Shared trip · Periyar Taxi</title>
+  <link rel="stylesheet" href="/tracking-assets/trip-tracking.css">
+  <script src="/tracking-assets/trip-tracking.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="brand">Periyar Taxi</p>
+    <h1>Shared trip</h1>
+    <p id="status" role="status">Checking link…</p>
+    <ol id="progress" hidden>
+      <li>Vehicle assigned</li><li>Approaching pickup</li><li>Trip in progress</li>
+    </ol>
+    <section id="position" hidden aria-label="Latest vehicle position">
+      <p id="updated"></p>
+      <a id="map-link" target="_blank" rel="noopener noreferrer">Open location on map</a>
+    </section>
+    <p class="note">The rider can stop sharing at any time. This page does not contact emergency services.</p>
+  </main>
+</body>
+</html>

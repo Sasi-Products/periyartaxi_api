@@ -1,9 +1,14 @@
 import express from 'express';
 import * as c from "../controllers/authController.js";
-import { auth } from "../middleware/auth.js";
+import { auth, role } from "../middleware/auth.js";
 import rateLimit from "express-rate-limit";
 const r=express.Router();
 r.post('/login',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.login);
 r.post('/otp/request',rateLimit({windowMs:15*60_000,limit:5,standardHeaders:'draft-7',legacyHeaders:false}),c.otpRequest);
 r.post('/otp/verify',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.otpVerify);
+r.post('/refresh',rateLimit({windowMs:60_000,limit:120}),c.refresh);
+r.post('/session/upgrade',auth,role('CUSTOMER'),c.upgradeLegacy);
+r.get('/sessions',auth,role('CUSTOMER'),c.sessions);
+r.delete('/sessions/:id',auth,role('CUSTOMER'),c.revokeDevice);
+r.post('/logout',auth,c.logoutDevice);
 r.get('/me',auth,c.me);r.patch('/me',auth,c.updateMe);r.post('/change-password',auth,c.password);r.post('/logout-all',auth,c.logoutAll);export default r;
