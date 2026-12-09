@@ -2,18 +2,19 @@ import bcrypt from 'bcryptjs';
 import SequelizePkg from 'sequelize';
 const { Op } = SequelizePkg;
 import {
-  sequelize, Branch, User, DriverProfile, DriverShift, DriverLocation, DriverMonthlyMark, Ride, RideDriver, Review,
+  sequelize, Branch, User, DriverProfile, DriverShift, DriverLocation, DriverMonthlyMark, Ride, RideDriver, Review, Assignment, AuditLog,
 } from '../models/index.js';
 import { wrap, fail, positive, num } from '../utils/http.js';
 import { mobile } from '../utils/validate.js';
 import { branchGuard,hasPermission } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
+import { sessionEvents } from '../services/customerSessions.js';
 import {
   REQUIRED_DRIVER_DOCS, DRIVER_DOC_KEYS, saveDriverDocuments,
   removeDriverDocuments, driverDocumentLinks, sendDriverDocument,
 } from '../services/driverFiles.js';
 
-const salaryTypes = ['MONTHLY', 'WEEKLY', 'DAILY'];
+const salaryTypes = ['MONTHLY', 'WEEKLY', 'DAILY', 'PER_TRIP', 'HOURLY'];
 const LANGUAGES = ['Tamil','English','Hindi','Malayalam','Kannada','Telugu','Urdu','Other'];
 const employmentKinds = ['PERMANENT', 'ACTING'];
 const text = (v, max = 200) => String(v ?? '').trim().slice(0, max);
@@ -47,7 +48,7 @@ function address(value, required = false) {
   if (required && (!result.line1 || !result.city || !result.district || !result.state || !/^\d{6}$/.test(result.pincode))) {
     fail(400, 'Complete permanent address and 6-digit pincode required');
   }
-  if (!required && Object.values(result).every((v) => !v)) return null;
+  if (!required && ['line1','line2','city','district','pincode'].every(k => !result[k])) return null;
   if (!result.line1 || !result.city || !result.district || !/^\d{6}$/.test(result.pincode)) {
     fail(400, 'Complete temporary address or leave it blank');
   }
@@ -74,7 +75,7 @@ function selectedProfileFields(body, { isDriver = false } = {}) {
       result[field] = v || null;
     } else if (['homeLat','homeLng','experienceYears','salaryRate','overtimeRate'].includes(field)) {
       if (v === '' || v == null) result[field] = null;
-      else result[field] = num(v, field);
+      else result[field] = num(v, field, field === 'homeLat' ? -90 : field === 'homeLng' ? -180 : 0);
     } else if (['emergencyMobile','referenceMobile'].includes(field)) result[field] = v ? mobile(v) : null;
     else if (field === 'emergencyContacts') {
       let contacts = v; if (typeof contacts === 'string') { try { contacts = JSON.parse(contacts); } catch { fail(400,'Invalid emergency contacts'); } }
@@ -104,7 +105,7 @@ function selectedProfileFields(body, { isDriver = false } = {}) {
     } else result[field] = optional(v, field === 'onboardingNote' ? 2000 : 160);
   }
   if (result.salaryRate < 0 || result.overtimeRate < 0) fail(400,'Salary and overtime rate cannot be negative');
-  if (result.experienceYears != null && result.experienceYears > 75) fail(400, 'Invalid driving experience');
+  if (result.experienceYears != null && (!Number.isInteger(result.experienceYears) || result.experienceYears > 75)) fail(400, 'Invalid driving experience');
   if (result.homeLat != null && result.homeLat > 90) fail(400, 'Invalid home latitude');
   if (result.homeLng != null && result.homeLng > 180) fail(400, 'Invalid home longitude');
   if (result.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result.email)) fail(400, 'Invalid email address');
@@ -211,7 +212,8 @@ export const onboard = wrap(async (req, res) => {
 });
 
 export const updateProfile = wrap(async (req, res) => {
-  const { profile: p } = await findDriver(req, req.user.role === 'DRIVER' ? 'me' : req.params.id);
+  const { profile: p, user } = await findDriver(req, req.user.role === 'DRIVER' ? 'me' : req.params.id);
+  if (!user.active) fail(409,'Inactive driver cannot be edited');
   const fields = selectedProfileFields(req.body, { isDriver: req.user.role === 'DRIVER' });
   if (req.body.documents !== undefined) {
     // Retained for older driver app's own upload workflow. No arbitrary external URLs.
@@ -233,6 +235,7 @@ export const updateProfile = wrap(async (req, res) => {
 
 export const uploadDocuments = wrap(async (req, res) => {
   const { profile: p, user } = await findDriver(req, req.params.id || 'me');
+  if (!user.active) fail(409,'Inactive driver cannot upload documents');
   if (!Object.keys(req.files || {}).length) fail(400, 'Select at least one document');
   const stored = await saveDriverDocuments(req.files, user.id);
   const previous = p.documentFiles || {};
@@ -259,35 +262,136 @@ function hasDocuments(p) {
   return REQUIRED_DRIVER_DOCS.every((key) => !!p.documents?.[key]);
 }
 export const submit = wrap(async (req, res) => {
-  const { profile: p } = await findDriver(req, req.params.id || 'me');
+  const { profile: p, user } = await findDriver(req, req.params.id || 'me');
+  if (!user.active) fail(409,'Inactive driver cannot submit for verification');
   if (!p.licenseNumber || !p.aadhaarLast4 || !hasDocuments(p)) fail(422, 'Driving license, masked Aadhaar and photo are required');
   if (!p.licenseExpiry || p.licenseExpiry < today()) fail(422, 'Valid driving license expiry is required');
   await p.update({ verification: 'PENDING', available: false });
   await audit(req, 'DRIVER_VERIFICATION_SUBMITTED', 'DriverProfile', p.id);
   res.json(p);
 });
-export const verify = wrap(async (req, res) => {
-  const { profile: p } = await findDriver(req);
-  const approved = req.body.approved === true;
-  if (approved) {
-    if (p.verification !== 'PENDING') fail(422, 'Driver must submit documents before approval');
-    if (!p.licenseNumber || !p.licenseExpiry || p.licenseExpiry < today() || !p.aadhaarLast4 || !hasDocuments(p)) {
-      fail(422, 'Valid license, masked Aadhaar and driver photo are required');
-    }
-    if (p.backgroundCheckStatus === 'FLAGGED') fail(422, 'Resolve flagged background check before approval');
-    if(p.joinedOn&&!p.documents?.signedAgreement)fail(422,'Signed Periyar Taxi driver agreement is required for approval');
+// Serialize administrative changes with dispatch acceptance/manual assignment.
+async function lockManagedDriver(req, transaction) {
+  if (!hasPermission(req.user,'drivers.manage')) fail(403,'Missing drivers.manage permission');
+  const user = await User.findByPk(positive(req.params.id, 'driver ID'), { transaction, lock: transaction.LOCK.UPDATE });
+  if (!user || user.role !== 'DRIVER') fail(404, 'Driver not found');
+  branchGuard(req, user.branchId);
+  const profile = await DriverProfile.findOne({ where: { userId: user.id }, transaction, lock: transaction.LOCK.UPDATE });
+  if (!profile) fail(404, 'Driver profile missing');
+  return { user, profile };
+}
+async function ensureNoActiveRide(userId, transaction) {
+  const status = { [Op.notIn]: ['COMPLETED','CANCELLED'] };
+  const secondary = await RideDriver.findAll({ where: { driverId: userId, status: 'ASSIGNED' }, attributes: ['rideId'], transaction });
+  const rideIds = secondary.map(row => row.rideId);
+  if (await Ride.count({ where: { status, [Op.or]: [{ assignedDriverId: userId }, { id: { [Op.in]: rideIds } }] }, transaction })) {
+    fail(409, 'Driver has an unfinished ride. Complete or reassign it before making this change.');
   }
-  await p.update({
-    verification: approved ? 'APPROVED' : 'REJECTED',
-    verifiedBy: req.user.id,
-    verificationNote: text(req.body.note, 500),
-    available: false,
+}
+async function recordDriverAudit(req, transaction, action, profileId, before, after) {
+  await AuditLog.create({ actorId: req.user.id, action, entity: 'DriverProfile', entityId: String(profileId), before, after, ip: req.ip }, { transaction });
+}
+
+// Administrative editor: identity, login, onboarding fields and replacement documents in one save.
+// Never accept a raw verification status or password hash through this endpoint.
+export const editDetails = wrap(async (req, res) => {
+  const body = req.body || {};
+  const fields = selectedProfileFields(body);
+  if (fields.emergencyContacts !== undefined) {
+    if (!fields.emergencyContacts.length) fail(400, 'At least one emergency contact is required');
+    const first = fields.emergencyContacts[0];
+    Object.assign(fields, { emergencyName: first.name, emergencyMobile: first.mobile, emergencyRelation: first.relation });
+  }
+  if (fields.dateOfBirth && fields.dateOfBirth > new Date(Date.now() - 18 * 365.2425 * 86400000).toISOString().slice(0,10)) fail(400,'Driver must be at least 18');
+  if (fields.overtimeRate === null) fields.overtimeRate = 0;
+  if (fields.salaryRate === null) fields.salaryRate = 0;
+  const changes = {};
+  if (body.name !== undefined) { changes.name = text(body.name,140); if (changes.name.length < 3) fail(400,'Driver full name required'); }
+  if (body.username !== undefined) { changes.username = text(body.username,80); if (!/^[a-zA-Z][a-zA-Z0-9_.-]{3,39}$/.test(changes.username)) fail(400,'Username must contain 4–40 letters, numbers, dots, underscores or hyphens'); }
+  if (body.mobile !== undefined) changes.mobile = mobile(body.mobile);
+  if (body.branchId !== undefined) changes.branchId = positive(body.branchId,'branch ID');
+  const password = String(body.password || '');
+  if (password && (password.length < 12 || password.length > 128)) fail(400,'Temporary password must contain 12–128 characters');
+  if (password) Object.assign(changes,{ passwordHash: await bcrypt.hash(password,12), mustChangePassword:true });
+  let stored = {}, previous = {}, driverId, revoke = false, result;
+  try {
+    result = await sequelize.transaction(async transaction => {
+      const {user,profile} = await lockManagedDriver(req,transaction);
+      driverId = user.id;
+      if (!user.active) fail(409,'Inactive driver cannot be edited');
+      const branchChanged = changes.branchId !== undefined && changes.branchId !== user.branchId;
+      if (branchChanged) {
+        branchGuard(req,changes.branchId);
+        if (!(await Branch.findByPk(changes.branchId,{transaction}))?.active) fail(400,'Choose an active branch');
+        if (await DriverShift.count({where:{driverId,active:true},transaction}) || await Assignment.count({where:{driverId,active:true,endsAt:{[Op.gt]:new Date()}},transaction})) fail(409,'End duty and current/future vehicle assignments before transferring branch');
+      }
+      const changedIdentity = ['name','mobile'].some(k => changes[k] !== undefined && changes[k] !== user[k]);
+      const reviewFields = ['licenseNumber','licenseExpiry','licenseClasses','aadhaarLast4','dateOfBirth','backgroundCheckStatus','backgroundCheckDate'];
+      const needsReview = changedIdentity || reviewFields.some(k=>fields[k] !== undefined && String(fields[k]??'') !== String(profile[k]??'')) || Object.keys(req.files||{}).length > 0;
+      if (needsReview || branchChanged || password || fields.kind !== undefined || fields.rentCapabilities !== undefined) await ensureNoActiveRide(driverId,transaction);
+      if (Object.keys(req.files||{}).length) {
+        previous = profile.documentFiles || {};
+        stored = await saveDriverDocuments(req.files,driverId);
+        fields.documentFiles = {...previous,...stored};
+        fields.documents = {...(profile.documents||{}),...driverDocumentLinks(driverId,stored)};
+      }
+      if (needsReview) Object.assign(fields,{verification:'NOT_SUBMITTED',verifiedBy:null,verificationNote:null,available:false});
+      if (branchChanged) fields.available = false;
+      revoke = branchChanged || !!password || ['username','mobile'].some(k=>changes[k]!==undefined && changes[k]!==user[k]);
+      if (revoke) changes.tokenVersion = user.tokenVersion + 1;
+      const before = {branchId:user.branchId,verification:profile.verification};
+      await user.update(changes,{transaction});
+      await profile.update(fields,{transaction});
+      await recordDriverAudit(req,transaction,'DRIVER_DETAILS_EDITED',profile.id,before,{branchId:user.branchId,verification:profile.verification,fields:[...Object.keys(changes).filter(k=>k!=='passwordHash'),...Object.keys(fields)],passwordReset:!!password,documents:Object.keys(stored)});
+      const safe = user.toJSON(); delete safe.passwordHash;
+      return {user:safe,profile};
+    });
+  } catch(error) { if(driverId && Object.keys(stored).length) await removeDriverDocuments(driverId,stored); throw error; }
+  if (Object.keys(stored).length) await removeDriverDocuments(driverId,Object.fromEntries(Object.keys(stored).filter(k=>previous[k]).map(k=>[k,previous[k]])));
+  if (revoke) sessionEvents.emit('user',driverId);
+  res.json(result);
+});
+
+// Soft deletion reuses the existing inactive-account state. Historical records remain linked.
+export const archive = wrap(async (req,res) => {
+  const id = await sequelize.transaction(async transaction => {
+    const {user,profile} = await lockManagedDriver(req,transaction);
+    if (!user.active) return user.id;
+    await ensureNoActiveRide(user.id,transaction);
+    await user.update({active:false,tokenVersion:user.tokenVersion+1},{transaction});
+    await profile.update({adminEnabled:false,available:false},{transaction});
+    await DriverShift.update({active:false,endsAt:new Date()},{where:{driverId:user.id,active:true},transaction});
+    await Assignment.update({active:false},{where:{driverId:user.id,active:true,endsAt:{[Op.gt]:new Date()}},transaction});
+    await recordDriverAudit(req,transaction,'DRIVER_ARCHIVED',profile.id,{active:true},{active:false,driverId:user.id});
+    return user.id;
   });
-  await audit(req, 'DRIVER_VERIFICATION', 'DriverProfile', p.id, null, { approved });
+  sessionEvents.emit('user',id);
+  res.json({message:'Driver removed from active directory. History retained.'});
+});
+
+export const verify = wrap(async (req, res) => {
+  if (typeof req.body.approved !== 'boolean') fail(400,'approved must be true or false');
+  const approved = req.body.approved;
+  const p = await sequelize.transaction(async transaction => {
+    const {user,profile:p} = await lockManagedDriver(req,transaction);
+    if (!user.active) fail(409,'Inactive driver cannot be verified');
+    if (approved) {
+      if (!['PENDING','REJECTED'].includes(p.verification)) fail(422,'Submit documents before approval');
+      if (!p.licenseNumber || !p.licenseExpiry || p.licenseExpiry < today() || !/^\d{4}$/.test(p.aadhaarLast4||'') || !hasDocuments(p)) fail(422,'Valid license, masked Aadhaar and driver photo are required');
+      if (p.backgroundCheckStatus === 'FLAGGED') fail(422,'Resolve flagged background check before approval');
+      if (p.joinedOn && !p.documents?.signedAgreement) fail(422,'Signed Periyar Taxi driver agreement is required for approval');
+    }
+    await ensureNoActiveRide(user.id,transaction);
+    const before = {verification:p.verification};
+    await p.update({verification:approved?'APPROVED':'REJECTED',verifiedBy:req.user.id,verificationNote:text(req.body.note,500),available:false},{transaction});
+    await recordDriverAudit(req,transaction,'DRIVER_VERIFICATION',p.id,before,{verification:p.verification,approved});
+    return p;
+  });
   res.json(p);
 });
 export const adminAvailability = wrap(async (req,res) => {
   const { user,profile } = await findDriver(req);
+  if(!user.active) fail(409,'Inactive driver cannot be enabled for duty');
   if(typeof req.body.adminEnabled !== 'boolean') fail(400,'adminEnabled must be true/false');
   await profile.update({ adminEnabled: req.body.adminEnabled, available: req.body.adminEnabled ? profile.available : false });
   if(!req.body.adminEnabled) await DriverShift.update({active:false,endsAt:new Date()},{where:{driverId:user.id,active:true}});
@@ -308,7 +412,8 @@ export const live = wrap(async (req, res) => {
   const branchId = req.user.role === 'ADMIN' ? req.user.branchId : req.query.branchId;
   const where = branchId ? { branchId: positive(branchId) } : {};
   const rows = await DriverLocation.findAll({ where });
-  res.json(rows.filter((x) => Date.now() - new Date(x.reportedAt).getTime() < Number(process.env.LOCATION_STALE_SECONDS || 120) * 1000));
+  const active = new Set((await User.findAll({where:{role:'DRIVER',active:true},attributes:['id']})).map(u=>u.id));
+  res.json(rows.filter((x) => active.has(x.driverId) && Date.now() - new Date(x.reportedAt).getTime() < Number(process.env.LOCATION_STALE_SECONDS || 120) * 1000));
 });
 
 const markFields=['punctuality','customerService','safety','vehicleCare','attendance'];

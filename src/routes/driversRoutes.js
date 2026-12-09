@@ -15,6 +15,8 @@ router.post('/submit', role('DRIVER'), controller.submit);
 router.patch('/availability', role('DRIVER'), controller.availability);
 router.get('/live', adminOnly('locations.view'), controller.live);
 router.get('/:id', adminOnly('drivers.manage'), controller.profile);
+router.patch('/:id/details', adminOnly('drivers.manage'), driverDocumentUpload, controller.editDetails);
+router.delete('/:id', adminOnly('drivers.manage'), controller.archive);
 router.patch('/:id', adminOnly('drivers.manage'), controller.updateProfile);
 router.post('/:id/documents', adminOnly('drivers.manage'), driverDocumentUpload, controller.uploadDocuments);
 router.get('/:id/documents/:key', controller.viewDocument);
