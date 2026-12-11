@@ -1,4 +1,4 @@
-import { driverRentCatalog } from '../services/driverRentCatalog.js';
+import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import {paise} from "../services/paise.js";
 import {priceRewards,commitRewards,cancelRewards,lockCustomer,enabled as rewardsEnabled} from '../services/rewards.js';
 import { atomic as walletTransaction, reserveRide, releaseRide, resizeRideHold } from '../services/walletLedger.js';
@@ -61,7 +61,7 @@ export const bookingOptions = wrap(async(req,res)=>{
     for (const category of categories) if (openTariff((await getConfig(branchId,'LOCAL',category))?.openDestination))
       openDestinationCategories.push(category);
   }
-  res.json({categories,openDestinationCategories,driverRentCatalog});
+  res.json({categories,openDestinationCategories});
 });
 
 export const quote = wrap(async (req, res) => {
@@ -117,6 +117,7 @@ export const create = wrap(async (req, res) => {
   if (replay) return res.status(200).json({ride:serializeRide(replay),replayed:true});
   const paymentPreference=req.body.paymentPreference ?? 'CASH';
   if (!['CASH','RAZORPAY','WALLET'].includes(paymentPreference)) fail(400,'Choose Cash, Razorpay or Wallet');
+  if (registrationOnlyUser(req.user) && paymentPreference !== 'CASH') fail(403,'Use cash until your customer account can be recovered securely.');
   if(paymentPreference==='WALLET'&&req.user.role!=='CUSTOMER')fail(403,'Only the customer can reserve wallet funds');
   if (req.body.bookingFor!=null && !['MYSELF','OTHERS'].includes(req.body.bookingFor)) fail(400,'Choose who is travelling');
   const {scheduledAt,returnAt}=bookingSchedule(req.body);
@@ -381,22 +382,6 @@ export const driverPhoto = wrap(async (req, res) => {
 
 export const offers =wrap(async(req,res)=>{res.json(await RideOffer.findAll({where:{driverId:req.user.id,status:'PENDING',expiresAt:{[Op.gt]:new Date()}},order:[['id','DESC']],limit:50}))});
 export const offerResponse =wrap(async(req,res)=>{const result=await respond(positive(req.params.id),req.user.id,!!req.body.accept);res.json({accepted:result.accepted,ride:result.ride})});
-export const eligibleForAssignment = wrap(async(req,res)=>{
- const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip not found');branchGuard(req,ride.branchId);
- if(!['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED'].includes(ride.status))return res.json([]);
- if(await RideDriver.count({where:{rideId:ride.id,status:'ASSIGNED'}})>=ride.requiredDrivers)return res.json([]);
- const candidates=await eligibleDrivers(ride);
- const assigned=await RideDriver.findAll({where:{rideId:ride.id,status:'ASSIGNED'},attributes:['driverId']});
- const existing=new Set(assigned.map(d=>Number(d.driverId)));
- const result=[];
- for(const candidate of candidates){
-  if(existing.has(Number(candidate.driverId)))continue;
-  const driver=await User.findByPk(candidate.driverId,{attributes:['id','name']});
-  const vehicle=candidate.vehicleId?await Vehicle.findByPk(candidate.vehicleId,{attributes:['id','registration','type']}):null;
-  if(driver)result.push({id:driver.id,name:driver.name,vehicle:vehicle?{registration:vehicle.registration,type:vehicle.type}:null});
- }
- res.set('Cache-Control','private, no-store');res.json(result);
-});
 export const manualAssign =wrap(async(req,res)=>{const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip not found');branchGuard(req,ride.branchId);if(!['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED'].includes(ride.status))fail(409,'Cannot assign this trip');const d=await User.findByPk(positive(req.body.driverId));if(!d||d.role!=='DRIVER'||d.branchId!==ride.branchId)fail(422,'Driver not in this branch');
  if(ride.service==='DRIVER_RENT'){const profile=await DriverProfile.findOne({where:{userId:d.id}});if(!profile||profile.kind!=='ACTING'||!profile.adminEnabled)fail(422,'Driver for Rent requires an active acting driver');if(ride.customerVehicle?.category&&Array.isArray(profile.rentCapabilities)&&profile.rentCapabilities.length&&!profile.rentCapabilities.includes(ride.customerVehicle.category))fail(422,'Acting driver cannot handle this customer vehicle class');}
  const assigned = await sequelize.transaction(async transaction => {

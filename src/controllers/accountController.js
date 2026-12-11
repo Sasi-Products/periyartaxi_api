@@ -32,7 +32,8 @@ async function profile(user,t){
     CustomerProfile.findOne({where:{userId:user.id},transaction:t}),
     one('SELECT email,photo,ride_push,offers_push FROM customer_account_preferences WHERE user_id=:id',{id:user.id},t)
   ]);
-  return {name:user.name,mobile:user.mobile,verified:Boolean(details?.mobileVerifiedAt),
+  return {name:user.name,mobile:user.mobile ?? user.unverifiedMobile ?? null,verified:Boolean(details?.mobileVerifiedAt),
+    registrationOnly:Boolean(user.unverifiedMobile && !user.mobile),
     language:details?.preferredLanguage??'TAMIL',email:prefs?.email??null,
     photo:prefs?.photo?.toString('base64')??null,ridePush:prefs?Boolean(prefs.ride_push):true,
     offersPush:prefs?Boolean(prefs.offers_push):false};

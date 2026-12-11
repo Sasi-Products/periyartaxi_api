@@ -1,3 +1,4 @@
+import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import { Payment, Ride, User } from '../models/index.js';
 import { wrap, fail, positive } from '../utils/http.js';
 import { recalculate } from '../services/rideFinance.js';
@@ -30,10 +31,11 @@ async function myRecharge(req){
 export const summary=wrap(async(req,res)=>{
   const customer=req.user.id;
   const [account,transactions,recharges]=await Promise.all([getAccount(customer),history(customer),recentRecharges(customer)]);
-  res.json({...showFunds(account),fundingEnabled:walletFunding()&&!account?.frozen,spendEnabled:walletSpending()&&!account?.frozen,
-    splitEnabled:walletSplit(),transactions,recharges});
+  res.json({...showFunds(account),fundingEnabled:!registrationOnlyUser(req.user)&&walletFunding()&&!account?.frozen,spendEnabled:!registrationOnlyUser(req.user)&&walletSpending()&&!account?.frozen,
+    splitEnabled:!registrationOnlyUser(req.user)&&walletSplit(),transactions,recharges});
 });
 export const createRecharge=wrap(async(req,res)=>{
+  if(registrationOnlyUser(req.user))fail(403,'Wallet recharge is unavailable until account verification.');
   if(!walletFunding())fail(403,'Wallet funding is disabled');
   const amount=req.body.amountPaise, key=requestKey(req.get('Idempotency-Key'));
   if(!Number.isSafeInteger(amount)||amount<10000||amount>1000000)fail(400,'Top up between ₹100 and ₹10,000');
@@ -61,6 +63,7 @@ export const createRecharge=wrap(async(req,res)=>{
 export const verify=wrap(async(req,res)=>res.json(checkout(await verifyCheckout(await myRecharge(req),req.body))));
 export const refresh=wrap(async(req,res)=>res.json(checkout(await refreshPayment(await myRecharge(req)))));
 export const pay=wrap(async(req,res)=>{
+  if(registrationOnlyUser(req.user))fail(403,'Wallet payment is unavailable until account verification.');
   const id=positive(req.params.id), key=requestKey(req.get('Idempotency-Key'));
   const payment=await atomic(async t=>{
     const ride=await Ride.findByPk(id,{transaction:t,lock:t.LOCK.UPDATE});

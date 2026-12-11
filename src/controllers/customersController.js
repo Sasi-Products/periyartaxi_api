@@ -8,7 +8,7 @@ const { Op, fn, col, literal } = Sequelize;
 
 const clean = (value, max = 250) => String(value ?? '').trim().slice(0, max);
 const pageArgs = query => ({ page: Math.max(1, Math.min(10000, Number.parseInt(query.page, 10) || 1)), pageSize: Math.max(1, Math.min(100, Number.parseInt(query.pageSize, 10) || 20)) });
-const safeUser = row => ({ id: row.id, name: row.name, mobile: row.mobile, active: row.active, createdAt: row.createdAt });
+const safeUser = row => ({ id: row.id, name: row.name, mobile: row.mobile, unverifiedMobile: row.unverifiedMobile ?? null, active: row.active, createdAt: row.createdAt });
 const optionalMobile = value => clean(value) ? checkMobile(value) : null;
 const summaryAttrs = [
   'customerId',
@@ -26,7 +26,7 @@ export const list = wrap(async (req, res) => {
   const branchId = req.user.role === 'ADMIN' ? Number(req.user.branchId) : (req.query.branchId ? positive(req.query.branchId, 'branch ID') : null);
   if (req.user.role === 'ADMIN' && (!Number.isSafeInteger(branchId) || branchId < 1)) fail(403, 'Admin branch is not configured');
   const where = { role: 'CUSTOMER' };
-  if (search) where[Op.or] = [{ name: { [Op.like]: `%${search}%` } }, { mobile: { [Op.like]: `%${search}%` } }];
+  if (search) where[Op.or] = [{ name: { [Op.like]: `%${search}%` } }, { mobile: { [Op.like]: `%${search}%` } }, { unverifiedMobile: { [Op.like]: `%${search}%` } }];
   if (branchId) where.id = { [Op.in]: await branchCustomerIds(branchId) };
   if (source && source !== 'ALL') {
     if (!['APP', 'ADMIN', 'SUPER_ADMIN', 'LEGACY'].includes(source)) fail(400, 'Invalid customer source');
@@ -35,7 +35,7 @@ export const list = wrap(async (req, res) => {
     if (branchId) where.id[Op.in] = where.id[Op.in].filter(id => filtered.has(Number(id)));
     else where.id = { [Op.in]: [...filtered] };
   }
-  const { count, rows } = await User.findAndCountAll({ where, attributes: ['id', 'name', 'mobile', 'active', 'createdAt'], order: [['id', 'DESC']], limit: pageSize, offset: (page - 1) * pageSize });
+  const { count, rows } = await User.findAndCountAll({ where, attributes: ['id', 'name', 'mobile', 'unverifiedMobile', 'active', 'createdAt'], order: [['id', 'DESC']], limit: pageSize, offset: (page - 1) * pageSize });
   const ids = rows.map(row => row.id);
   const [profiles, summaries] = await Promise.all([
     CustomerProfile.findAll({ where: { userId: { [Op.in]: ids } } }),
@@ -130,6 +130,7 @@ export const unlinked = wrap(async (req, res) => {
 
 export const linkRide = wrap(async (req, res) => {
   const { user } = await scopedCustomer(req, req.params.id, 'manage');
+  if (user.unverifiedMobile && !user.mobile) fail(409, 'Verify the customer identity before linking historical bookings.');
   const ride = await Ride.findByPk(positive(req.body.rideId, 'ride ID'));
   if (!ride || (req.user.role === 'ADMIN' && Number(ride.branchId) !== Number(req.user.branchId))) fail(404, 'Ride not found');
   if (ride.customerId) fail(409, 'This ride already belongs to a customer');

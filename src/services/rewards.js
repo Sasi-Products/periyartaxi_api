@@ -1,3 +1,4 @@
+import { registrationOnlyUser } from './registrationToastPolicy.js';
 import { QueryTypes } from 'sequelize';
 import { sequelize, User } from '../models/index.js';
 import { fail } from '../utils/http.js';
@@ -87,6 +88,7 @@ async function limits(offer,cfg,customer,t){
 }
 export async function visibleOffers(customer,context){
   if(!enabled())return [];
+  if(customer && registrationOnlyUser(await User.findByPk(customer))) return [];
   const list=await rows('SELECT * FROM offers WHERE active=TRUE ORDER BY id DESC LIMIT 500',{});
   const result=[];
   for(const offer of list){
@@ -101,6 +103,10 @@ export async function priceRewards(customer,body,result,t){
   if(!Array.isArray(codes)||codes.length>3||!Number.isSafeInteger(points)||points<0)fail(400,'Invalid promotion selection');
   if((codes.length||points)&&(!enabled()||!customer))fail(422,'Promotions are unavailable');
   if(!enabled())return;
+  if(customer && registrationOnlyUser(await User.findByPk(customer,{transaction:t}))) {
+    if(codes.length||points)fail(422,'Offers and rewards require a recoverable customer account.');
+    return;
+  }
   const config=await program(t);
   const eligible=config.active&&config.services.includes(result.estimate.service);
   const rule=eligible?{earnPoints:config.earnPoints,earnPerPaise:config.earnPerPaise,expiryDays:config.expiryDays}:null;

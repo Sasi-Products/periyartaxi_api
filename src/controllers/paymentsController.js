@@ -1,7 +1,8 @@
+import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import { syncRideRewards, lockCustomer, enabled as rewardsEnabled } from "../services/rewards.js";
 import crypto from "crypto";
 import Razorpay from "razorpay";
-import { Ride, Payment, sequelize } from "../models/index.js";
+import { Ride, Payment, User, sequelize } from "../models/index.js";
 import { wrap, fail, positive } from "../utils/http.js";
 import { recalculate } from "../services/rideFinance.js";
 import { branchGuard } from "../middleware/auth.js";
@@ -69,6 +70,7 @@ export const createOrder=wrap(async(req,res)=>{
        fail(409,'Existing Razorpay orders require operator reconciliation','PAYMENT_PENDING');
      return pending[0];
    }
+   if (ride.customerId && registrationOnlyUser(await User.findByPk(ride.customerId,{transaction}))) fail(403,'Use cash until customer account verification is available.');
    assertNewRazorpayOrdersEnabled();
    const gateway=getGateway();
    if(ride.paymentPreference==='WALLET')await releaseRide(ride,transaction);

@@ -5,6 +5,8 @@ export default (sequelize) => {
  User.init({
   username: { type: DataTypes.STRING(80), unique: true, allowNull: true },
   mobile: { type: DataTypes.STRING(20), unique: true, allowNull: true },
+  // Unverified registration contact; never used for mobile login or matching existing accounts.
+  unverifiedMobile: { type: DataTypes.STRING(20), allowNull: true, unique: 'uq_users_unverified_mobile' },
   name: { type: DataTypes.STRING(140), allowNull: false },
   passwordHash: DataTypes.STRING(255),
   role: { type: DataTypes.ENUM('SUPER_ADMIN','ADMIN','DRIVER','CUSTOMER'), allowNull: false },

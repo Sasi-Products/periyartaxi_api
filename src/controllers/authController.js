@@ -3,6 +3,8 @@ import Sequelize from 'sequelize';
 import { stagingOtpEnabled, stagingOtpRequested, STAGING_HASH_PREFIX } from '../services/stagingOtpPolicy.js';
 import { manualOtpEnabled, MANUAL_HASH_PREFIX, canonicalManualMobile } from '../services/manualCustomerOtpPolicy.js';
 import { requestManualCustomerOtp, verifyManualCustomerOtp } from '../services/manualCustomerOtp.js';
+import { registrationToastRequested, REGISTRATION_HASH_PREFIX } from '../services/registrationToastPolicy.js';
+import { requestRegistrationToast, verifyRegistrationToast } from '../services/registrationToast.js';
 const { Op } = Sequelize;
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
@@ -17,10 +19,10 @@ import { openSession, rotateSession, sessionEvents } from '../services/customerS
 const sign=u=>jwt.sign({sub:u.id,ver:u.tokenVersion,role:u.role},process.env.JWT_SECRET,{expiresIn:process.env.JWT_EXPIRES_IN||'12h'});
 const safe=u=>{const x=u.toJSON();delete x.passwordHash;return x};
 export const login =wrap(async(req,res)=>{requireFields(req.body,['username','password']);const u=await User.findOne({where:{username:req.body.username,active:true}});if(!u?.passwordHash||!await bcrypt.compare(req.body.password,u.passwordHash))fail(401,'Incorrect credentials');res.json({token:sign(u),user:safe(u)})});
-// Staging and manual hashes must not be accepted by the normal SMS flow.
+// Staging, manual and new-registration hashes must not be accepted by the normal SMS flow.
 const otpHashScope = staging => staging
   ? { [Op.like]: `${STAGING_HASH_PREFIX}%` }
-  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }] };
+  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }, { [Op.notLike]: `${REGISTRATION_HASH_PREFIX}%` }] };
 function otpTestMode() {
   const staging = stagingOtpEnabled();
   if (stagingOtpRequested() && !staging) fail(503, 'Test OTP is unavailable on this server.', 'STAGING_OTP_DISABLED');
@@ -34,6 +36,10 @@ function otpMobile(value, staging) {
   return canonical;
 }
 export const otpRequest = wrap(async (req,res) => {
+  if (registrationToastRequested()) {
+    res.set('Cache-Control','no-store');
+    return res.json(await requestRegistrationToast(req.body.mobile));
+  }
   const staging = otpTestMode(), m = otpMobile(req.body.mobile, staging);
   if(manualOtpEnabled()) { res.json(await requestManualCustomerOtp(m)); return; }
   const scope = { mobile:m, usedAt:null, codeHash:otpHashScope(staging) };
@@ -52,6 +58,10 @@ export const otpRequest = wrap(async (req,res) => {
   res.json({message:'If the mobile is reachable, an OTP has been sent',expiresInSeconds:ttl});
 });
 export const otpVerify = wrap(async (req,res) => {
+  if (registrationToastRequested()) {
+    res.set('Cache-Control','no-store');
+    return res.json(await verifyRegistrationToast(req.body.mobile,req.body.otp,req.body.name));
+  }
   const staging = otpTestMode(), m = otpMobile(req.body.mobile, staging), code = String(req.body.otp || '');
   if (!/^\d{6}$/.test(code)) fail(400,'Enter six-digit OTP');
   if (manualOtpEnabled()) {

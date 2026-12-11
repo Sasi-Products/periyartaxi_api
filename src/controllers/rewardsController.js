@@ -1,3 +1,4 @@
+import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import { Branch, Ride, User } from '../models/index.js';
 import { wrap, fail, positive } from '../utils/http.js';
 import { branchGuard } from '../middleware/auth.js';
@@ -31,7 +32,7 @@ export const customer=wrap(async(req,res)=>{
     ledger(id,before),
     visibleOffers(id,{branchId:req.query.branchId?positive(req.query.branchId):null,service:req.query.service,vehicleType:req.query.vehicleType})
   ]);
-  res.json({enabled:enabled()&&rules.active,availablePoints:points.available,
+  res.json({enabled:!registrationOnlyUser(req.user)&&enabled()&&rules.active,availablePoints:points.available,
     pendingPoints:completed.reduce((n,r)=>n+earnings(r,Number(r.finalFare||0)),0),
     rules,entries:entries.slice(0,100).map(row=>({...row,points:Number(row.points)})),nextBefore:entries.length>100?entries[99].id:null,offers});
 });
