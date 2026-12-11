@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import Sequelize from 'sequelize';
-import { manualOtpEnabled, MANUAL_HASH_PREFIX } from '../services/manualCustomerOtpPolicy.js';
+import { stagingOtpEnabled, stagingOtpRequested, STAGING_HASH_PREFIX } from '../services/stagingOtpPolicy.js';
+import { manualOtpEnabled, MANUAL_HASH_PREFIX, canonicalManualMobile } from '../services/manualCustomerOtpPolicy.js';
 import { requestManualCustomerOtp, verifyManualCustomerOtp } from '../services/manualCustomerOtp.js';
 const { Op } = Sequelize;
 import crypto from "crypto";
@@ -16,37 +17,69 @@ import { openSession, rotateSession, sessionEvents } from '../services/customerS
 const sign=u=>jwt.sign({sub:u.id,ver:u.tokenVersion,role:u.role},process.env.JWT_SECRET,{expiresIn:process.env.JWT_EXPIRES_IN||'12h'});
 const safe=u=>{const x=u.toJSON();delete x.passwordHash;return x};
 export const login =wrap(async(req,res)=>{requireFields(req.body,['username','password']);const u=await User.findOne({where:{username:req.body.username,active:true}});if(!u?.passwordHash||!await bcrypt.compare(req.body.password,u.passwordHash))fail(401,'Incorrect credentials');res.json({token:sign(u),user:safe(u)})});
-export const otpRequest =wrap(async(req,res)=>{const m=mobile(req.body.mobile);
- if(manualOtpEnabled()) { res.json(await requestManualCustomerOtp(m)); return; }
- let recent=await Otp.findOne({where:{mobile:m,usedAt:null,codeHash:{[Op.notLike]:`${MANUAL_HASH_PREFIX}%`}},order:[['createdAt','DESC']]});if(recent&&Date.now()-new Date(recent.createdAt).getTime()<60_000)fail(429,'Wait 60 seconds before requesting another OTP');
- const code=String(crypto.randomInt(100000,1000000));const record=await Otp.create({mobile:m,codeHash:await bcrypt.hash(code,10),expiresAt:new Date(Date.now()+Number(process.env.OTP_TTL_MINUTES||5)*60_000)});
- try{await sendSms(m,code)}catch(e){await record.destroy();fail(503,'SMS delivery unavailable; configure provider')};res.json({message:'If the mobile is reachable, an OTP has been sent',expiresInSeconds:Number(process.env.OTP_TTL_MINUTES||5)*60})});
+// Staging and manual hashes must not be accepted by the normal SMS flow.
+const otpHashScope = staging => staging
+  ? { [Op.like]: `${STAGING_HASH_PREFIX}%` }
+  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }] };
+function otpTestMode() {
+  const staging = stagingOtpEnabled();
+  if (stagingOtpRequested() && !staging) fail(503, 'Test OTP is unavailable on this server.', 'STAGING_OTP_DISABLED');
+  return staging;
+}
+function otpMobile(value, staging) {
+  const phone = mobile(value);
+  if (!staging) return phone;
+  const canonical = canonicalManualMobile(phone);
+  if (!canonical) fail(400, 'Enter a valid Indian mobile number');
+  return canonical;
+}
+export const otpRequest = wrap(async (req,res) => {
+  const staging = otpTestMode(), m = otpMobile(req.body.mobile, staging);
+  if(manualOtpEnabled()) { res.json(await requestManualCustomerOtp(m)); return; }
+  const scope = { mobile:m, usedAt:null, codeHash:otpHashScope(staging) };
+  const recent = await Otp.findOne({where:scope,order:[['createdAt','DESC'],['id','DESC']]});
+  if(recent && Date.now()-new Date(recent.createdAt).getTime()<60_000) fail(429,'Wait 60 seconds before requesting another OTP');
+  const ttl = staging ? 300 : Number(process.env.OTP_TTL_MINUTES||5)*60;
+  const code = String(crypto.randomInt(100000,1000000));
+  const hash = await bcrypt.hash(code,10);
+  const record = await Otp.create({mobile:m,codeHash:staging ? STAGING_HASH_PREFIX+hash : hash,expiresAt:new Date(Date.now()+ttl*1000)});
+  res.set('Cache-Control','no-store');
+  if (staging) {
+    res.json({message:'Private test OTP generated',expiresInSeconds:ttl,devOtp:code});
+    return;
+  }
+  try { await sendSms(m,code); } catch(e) { await record.destroy(); fail(503,'SMS delivery unavailable; configure provider'); }
+  res.json({message:'If the mobile is reachable, an OTP has been sent',expiresInSeconds:ttl});
+});
 export const otpVerify = wrap(async (req,res) => {
-  const m=mobile(req.body.mobile), code=String(req.body.otp || '');
+  const staging = otpTestMode(), m = otpMobile(req.body.mobile, staging), code = String(req.body.otp || '');
   if (!/^\d{6}$/.test(code)) fail(400,'Enter six-digit OTP');
   if (manualOtpEnabled()) {
     const manual = await verifyManualCustomerOtp(m, code);
     if (!manual) fail(401,'Invalid or expired OTP','OTP_INVALID');
-    // Match the standard customer response and exclude password hashes and staff fields.
     const u = manual.user;
     res.json({ token: manual.token, refreshToken: manual.refreshToken,
       user: { id: u.id, name: u.name, mobile: u.mobile, role: u.role, active: u.active, tokenVersion: u.tokenVersion } });
     return;
   }
   const result=await sequelize.transaction(async transaction => {
-    const record=await Otp.findOne({where:{mobile:m,usedAt:null,codeHash:{[Op.notLike]:`${MANUAL_HASH_PREFIX}%`}},order:[['createdAt','DESC'],['id','DESC']],transaction,lock:transaction.LOCK.UPDATE});
+    const record=await Otp.findOne({where:{mobile:m,usedAt:null,codeHash:otpHashScope(staging)},order:[['createdAt','DESC'],['id','DESC']],transaction,lock:transaction.LOCK.UPDATE});
     if (!record || record.expiresAt <= new Date() || record.attempts >= 5) return null;
     await record.increment('attempts',{transaction});
-    if (!await bcrypt.compare(code,record.codeHash)) return null;
-    await record.update({usedAt:new Date()},{transaction});
+    const hash = staging ? record.codeHash.slice(STAGING_HASH_PREFIX.length) : record.codeHash;
+    if (!await bcrypt.compare(code,hash)) return null;
     let u=await findCustomerByPhone(m,transaction);
     if (!u) u=await User.create({name:String(req.body.name || 'Customer').trim().slice(0,140) || 'Customer',mobile:m,role:'CUSTOMER'},{transaction});
     if (!u.active || u.role !== 'CUSTOMER') fail(403,'Account cannot use customer OTP login');
+    await record.update({usedAt:new Date()},{transaction});
+    if (staging) await Otp.update({usedAt:new Date()},{where:{mobile:m,usedAt:null,codeHash:otpHashScope(true)},transaction});
     const [profile]=await CustomerProfile.findOrCreate({where:{userId:u.id},defaults:{createdVia:'APP'},transaction});
-    if (!profile.mobileVerifiedAt) await profile.update({mobileVerifiedAt:new Date()},{transaction});
+    // A code shown on the requesting device does not prove ownership of the number.
+    if (!staging && !profile.mobileVerifiedAt) await profile.update({mobileVerifiedAt:new Date()},{transaction});
     return {...await openSession(u,transaction),user:safe(u)};
   });
   if (!result) fail(401,'Invalid or expired OTP','OTP_INVALID');
+  res.set('Cache-Control','no-store');
   res.json(result);
 });
 export const refresh=wrap(async(req,res)=>res.json(await rotateSession(req.body.refreshToken,req.body.requestId)));
