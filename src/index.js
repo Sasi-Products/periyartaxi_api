@@ -35,7 +35,7 @@ const {UniqueConstraintError,ValidationError,ForeignKeyConstraintError}=Sequeliz
 const app=express();app.disable('x-powered-by');app.set('trust proxy',process.env.NODE_ENV==='production'?1:false);
 const allowed=(process.env.CORS_ORIGINS||'http://localhost:5175').split(',').map(x=>x.trim());
 app.use(helmet({crossOriginResourcePolicy:{policy:'cross-origin'}}));
-app.use(cors({origin:(origin,cb)=>!origin||allowed.includes(origin)?cb(null,true):cb(new Error('CORS origin blocked'))}));
+app.use('/api',cors({origin:(origin,cb)=>!origin||allowed.includes(origin)?cb(null,true):cb(new Error('CORS origin blocked'))}));
 app.post('/api/payments/webhook',express.raw({type:'application/json',limit:'500kb'}),webhook);
 app.post('/api/wallet/webhook',express.raw({type:'application/json',limit:'100kb'}),walletWebhook);
 app.use(express.json({limit:'1mb'}));app.get('/api/health',(_req,res)=>res.json({status:'ok',app:'Periyar Taxi API'}));
@@ -75,7 +75,12 @@ app.use((err,req,res,next)=>{
  let status=err.status||500,message=err.message||'Unknown error';if(err instanceof UniqueConstraintError){status=409;message='A record with this unique value already exists'}if(err instanceof ValidationError){status=422;message=err.errors?.map(x=>x.message).join('; ')||message}if(err instanceof ForeignKeyConstraintError){status=422;message='Referenced record not found'}if(err.name==='MulterError'){status=400;message=err.message}if(message==='CORS origin blocked')status=403;
  const code=err.code && /^[A-Z_]{2,40}$/.test(err.code) && err.status ? err.code :
    ({400:'VALIDATION_ERROR',401:'SESSION_INVALID',403:'FORBIDDEN',409:'CONFLICT',422:'VALIDATION_ERROR',429:'RATE_LIMITED',503:'SERVICE_UNAVAILABLE'}[status] || 'BACKEND_UNAVAILABLE');
- if(status>=500) console.error('[API ERROR]',status,code);
+ if(status>=500) {
+ console.error('[API ERROR]', status, code,
+  req.method, req.path,
+  process.env.NODE_ENV === 'development'
+   ? err.message : 'Internal service error');
+}
  res.status(status).json({error:status>=500?'The service is temporarily unavailable. Please retry.':message,code});
 });
 export default app;

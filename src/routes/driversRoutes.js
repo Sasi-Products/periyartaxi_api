@@ -3,8 +3,14 @@ import * as controller from '../controllers/driversController.js';
 import { auth, role, adminOnly } from '../middleware/auth.js';
 import { driverDocumentUpload } from '../services/driverFiles.js';
 
+import * as duty from '../controllers/adminDutyController.js';
+
 const router = express.Router();
 router.use(auth);
+router.get('/:id/duty-control', role('SUPER_ADMIN'), duty.getDuty);
+router.patch('/:id/duty-control', role('SUPER_ADMIN'), duty.setDuty);
+router.put('/:id/duty-location', role('SUPER_ADMIN'), duty.setLocation);
+router.delete('/:id/duty-location', role('SUPER_ADMIN'), duty.clearLocation);
 router.get('/', adminOnly('drivers.manage'), controller.list);
 router.post('/onboard', adminOnly('drivers.manage'), driverDocumentUpload, controller.onboard);
 router.get('/me', role('DRIVER'), controller.profile);

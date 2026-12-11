@@ -11,6 +11,13 @@ import { audit } from "../services/audit.js";
 
 function ensureDepotReturnResolved(ride,settlement){if(settlement.depotDistance?.status==='REQUIRES_RETURN_ROUTE_REVIEW')fail(409,'Cannot settle trip: Google return route from actual drop to depot must be reviewed first');}
 const getGateway=()=>{if(!process.env.RAZORPAY_KEY_ID||!process.env.RAZORPAY_KEY_SECRET)fail(503,'Razorpay is not configured');return new Razorpay({key_id:process.env.RAZORPAY_KEY_ID,key_secret:process.env.RAZORPAY_KEY_SECRET})};
+export function assertNewRazorpayOrdersEnabled(env=process.env){
+ const key=env.RAZORPAY_KEY_ID||'';
+ const permitted=env.NODE_ENV==='production'
+   ? /^rzp_live_/.test(key)&&env.RAZORPAY_LIVE_APPROVED==='true'
+   : /^rzp_test_/.test(key);
+ if(!permitted)fail(503,'New online payments are disabled for this environment');
+}
 async function allowRide(req,ride){if(!ride)fail(404,'Trip missing');if(req.user.role==='CUSTOMER'&&ride.customerId!==req.user.id)fail(403,'Not your trip');if(req.user.role==='ADMIN')branchGuard(req,ride.branchId);if(req.user.role==='DRIVER'&&ride.assignedDriverId!==req.user.id)fail(403,'Not your trip')}
 export const list =wrap(async(req,res)=>{const where={};if(req.query.rideId){const ride=await Ride.findByPk(positive(req.query.rideId));await allowRide(req,ride);where.rideId=ride.id;}else if(req.user.role==='CUSTOMER'){const rides=await Ride.findAll({where:{customerId:req.user.id},attributes:['id']});where.rideId=rides.map(x=>x.id)}else if(req.user.role==='DRIVER')where.collectedBy=req.user.id;else if(req.user.role==='ADMIN'){const rides=await Ride.findAll({where:{branchId:req.user.branchId},attributes:['id']});where.rideId=rides.map(x=>x.id)}
  res.json(await Payment.findAll({where,order:[['id','DESC']],limit:500}))});
@@ -62,6 +69,7 @@ export const createOrder=wrap(async(req,res)=>{
        fail(409,'Existing Razorpay orders require operator reconciliation','PAYMENT_PENDING');
      return pending[0];
    }
+   assertNewRazorpayOrdersEnabled();
    const gateway=getGateway();
    if(ride.paymentPreference==='WALLET')await releaseRide(ride,transaction);
    const order=await gateway.orders.create({amount,currency:'INR',receipt:`ride_${ride.id}_${Date.now()}`,notes:{rideId:String(ride.id)}});

@@ -1,3 +1,4 @@
+import { validateDriverRentVehicle } from './driverRentCatalog.js';
 import { Branch, PricingRule, LocalPackage, OutstationPlan } from "../models/index.js";
 import { fail, positive } from "../utils/http.js";
 import { bookingSchedule, openFare, openTariff, orderedStops } from "./bookingTerms.js";
@@ -55,7 +56,7 @@ async function buildQuote(req,body){
   packageData=pkg.toJSON();
  }
  if(service==='DRIVER_RENT'){
-  if(!customerVehicle || !['MANUAL','AUTOMATIC','LUXURY'].includes(customerVehicle.category)||!String(customerVehicle.brand||'').trim()||!String(customerVehicle.model||'').trim())fail(400,'Customer vehicle brand, model and type required for driver rent');
+  validateDriverRentVehicle(customerVehicle);
  }
  const category=service==='DRIVER_RENT'?customerVehicle.category:(vehicleType||'ALL');
  const config=await getConfig(branch.id,service,category);

@@ -271,8 +271,8 @@ export const submit = wrap(async (req, res) => {
   res.json(p);
 });
 // Serialize administrative changes with dispatch acceptance/manual assignment.
-async function lockManagedDriver(req, transaction) {
-  if (!hasPermission(req.user,'drivers.manage')) fail(403,'Missing drivers.manage permission');
+async function lockManagedDriver(req, transaction, permission = 'drivers.manage') {
+  if (!hasPermission(req.user,permission)) fail(403,'Missing driver permission');
   const user = await User.findByPk(positive(req.params.id, 'driver ID'), { transaction, lock: transaction.LOCK.UPDATE });
   if (!user || user.role !== 'DRIVER') fail(404, 'Driver not found');
   branchGuard(req, user.branchId);
@@ -328,7 +328,10 @@ export const editDetails = wrap(async (req, res) => {
       const changedIdentity = ['name','mobile'].some(k => changes[k] !== undefined && changes[k] !== user[k]);
       const reviewFields = ['licenseNumber','licenseExpiry','licenseClasses','aadhaarLast4','dateOfBirth','backgroundCheckStatus','backgroundCheckDate'];
       const needsReview = changedIdentity || reviewFields.some(k=>fields[k] !== undefined && String(fields[k]??'') !== String(profile[k]??'')) || Object.keys(req.files||{}).length > 0;
-      if (needsReview || branchChanged || password || fields.kind !== undefined || fields.rentCapabilities !== undefined) await ensureNoActiveRide(driverId,transaction);
+      const jobChanged = fields.kind !== undefined && fields.kind !== profile.kind;
+      const capabilitiesChanged = fields.rentCapabilities !== undefined &&
+        [...fields.rentCapabilities].sort().join(',') !== [...(profile.rentCapabilities || [])].sort().join(',');
+      if (needsReview || branchChanged || password || jobChanged || capabilitiesChanged) await ensureNoActiveRide(driverId,transaction);
       if (Object.keys(req.files||{}).length) {
         previous = profile.documentFiles || {};
         stored = await saveDriverDocuments(req.files,driverId);
@@ -373,7 +376,7 @@ export const verify = wrap(async (req, res) => {
   if (typeof req.body.approved !== 'boolean') fail(400,'approved must be true or false');
   const approved = req.body.approved;
   const p = await sequelize.transaction(async transaction => {
-    const {user,profile:p} = await lockManagedDriver(req,transaction);
+    const {user,profile:p} = await lockManagedDriver(req,transaction,'drivers.verify');
     if (!user.active) fail(409,'Inactive driver cannot be verified');
     if (approved) {
       if (!['PENDING','REJECTED'].includes(p.verification)) fail(422,'Submit documents before approval');

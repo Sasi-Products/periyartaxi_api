@@ -5,6 +5,8 @@ import { notify } from '../services/fcm.js';
 import { emitUser } from '../services/socket.js';
 import { positive, wrap, fail } from '../utils/http.js';
 import { validPoint } from '../utils/geo.js';
+import { aggregateTaxiAreas } from '../services/nearbyTaxiAreas.js';
+import { getRoute } from '../services/googleMaps.js';
 
 const live = new Set(['ASSIGNED','ARRIVING','IN_PROGRESS']);
 const fields = 'id, sender_id AS senderId, body, created_at AS createdAt, read_at AS readAt';
@@ -28,9 +30,23 @@ export const nearby = wrap(async(req,res)=>{
   const pickup={lat:Math.round(point.lat*20)/20,lng:Math.round(point.lng*20)/20};
   const category = String(req.query.vehicleType || 'SEDAN');
   if (!/^[A-Z_]{2,32}$/.test(category)) fail(400,'Invalid vehicle category');
-  const drivers = await eligibleDrivers({branchId:branch.id,pickup,service:'LOCAL',vehicleType:category,id:0});
+  const previews=process.env.NEARBY_TAXI_MARKERS_ENABLED==='true';
+  const drivers = await eligibleDrivers({branchId:branch.id,pickup,service:'LOCAL',vehicleType:category,id:0},undefined,{previewPositions:previews||category==='ALL'});
   res.set('Cache-Control','private, no-store');
-  res.json({availability:drivers.length===0?'NONE':drivers.length<4?'LIMITED':'AVAILABLE'});
+  res.json({availability:drivers.length===0?'NONE':drivers.length<4?'LIMITED':'AVAILABLE',...(previews?{markers:aggregateTaxiAreas(drivers)}:{})});
+});
+
+// Read-only road geometry for legacy active bookings lacking the saved Google route.
+export const roadRoute = wrap(async(req,res)=>{
+  const ride=await Ride.findByPk(positive(req.params.id));
+  if(!ride || Number(ride.customerId)!==Number(req.user.id) || !['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED','ARRIVING','IN_PROGRESS'].includes(ride.status))fail(404,'Ride unavailable');
+  if(!validPoint(ride.pickup)||!validPoint(ride.dropoff))fail(422,'Pickup and destination required');
+  const route=await getRoute(ride.pickup,ride.dropoff,(ride.stops||[]).map(s=>({lat:s.lat,lng:s.lng})));
+  if(!route.overviewPolyline || route.routePoints.length<2)fail(503,'Road route unavailable','ROUTE_GEOMETRY_UNAVAILABLE');
+  const current=await Ride.findByPk(ride.id);
+  if(!current||Number(current.customerId)!==Number(req.user.id)||current.routeRevision!==ride.routeRevision||!['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED','ARRIVING','IN_PROGRESS'].includes(current.status))fail(409,'Booking changed; refresh');
+  res.set('Cache-Control','private, no-store');
+  res.json({overviewPolyline:route.overviewPolyline});
 });
 
 export const messages = wrap(async(req,res)=>{

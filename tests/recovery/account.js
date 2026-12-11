@@ -58,8 +58,9 @@ export async function verifyAccount({api,token,otherToken,userId,branch,packageD
   const current=await api(share,{token,status:201,body:{consent:true}});
   const fragment=value=>new URL(value.url).hash.slice(1);
   const lookup=async(value,status)=>{
-    const response=await fetch(origin+'/public/trip-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:value})});
+    const response=await fetch(origin+'/public/trip-status',{method:'POST',headers:{'Content-Type':'application/json','Origin':origin},body:JSON.stringify({token:value})});
     assert.equal(response.status,status);assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('access-control-allow-origin'),null);
     return response.json();
   };
   assert.equal(fragment(current).length,43);

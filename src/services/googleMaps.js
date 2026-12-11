@@ -1,7 +1,22 @@
 import { fail } from "../utils/http.js";
 import { validPoint } from "../utils/geo.js";
 
-function decodePolyline(str){let idx=0,lat=0,lng=0,result=[];while(idx<str.length){let shift=0,b,val=0;do{b=str.charCodeAt(idx++)-63;val|=(b&31)<<shift;shift+=5}while(b>=32);lat+=val&1?~(val>>1):(val>>1);shift=0;val=0;do{b=str.charCodeAt(idx++)-63;val|=(b&31)<<shift;shift+=5}while(b>=32);lng+=val&1?~(val>>1):(val>>1);result.push({lat:lat/1e5,lng:lng/1e5});}return result;}
+function decodePolyline(encoded){
+ if(typeof encoded!=='string'||!encoded.length)return [];
+ let index=0,lat=0,lng=0;const points=[];
+ function delta(){
+  let value=0,shift=0;
+  while(index<encoded.length&&shift<=30){const c=encoded.charCodeAt(index++)-63;
+   if(c<0||c>63)throw Error('Malformed route');
+   value+=(c&31)*2**shift;
+   if(c<32)return value%2?-(Math.floor(value/2)+1):Math.floor(value/2);
+   shift+=5;
+  }
+  throw Error('Truncated route');
+ }
+ try{while(index<encoded.length){lat+=delta();lng+=delta();const point={lat:lat/1e5,lng:lng/1e5};if(!validPoint(point))return [];points.push(point);}}catch{return [];}
+ return points;
+}
 const waypoint=point=>({location:{latLng:{latitude:Number(point.lat),longitude:Number(point.lng)}}});
 async function getRoute(pickup,dropoff,stops=[]){
  if(!validPoint(pickup)||!validPoint(dropoff))fail(400,'Valid pickup and dropoff coordinates required');
@@ -17,6 +32,8 @@ async function getRoute(pickup,dropoff,stops=[]){
  }catch(e){if(e.status)throw e;fail(503,'Routing is not available.','ROUTING_UNAVAILABLE')}finally{clearTimeout(timeout)}
  const route=data.routes?.[0];if(!route?.distanceMeters||!route?.duration)fail(422,'Driving route unavailable');
  const polyline=route.polyline?.encodedPolyline||'';
- return{distanceKm:route.distanceMeters/1000,durationMinutes:parseFloat(route.duration)/60,routePoints:decodePolyline(polyline),overviewPolyline:polyline};
+ const routePoints=decodePolyline(polyline);
+ if(routePoints.length<2)fail(503,'Road route unavailable. Retry.','ROUTE_GEOMETRY_UNAVAILABLE');
+ return{distanceKm:route.distanceMeters/1000,durationMinutes:parseFloat(route.duration)/60,routePoints,overviewPolyline:polyline};
 }
 export { getRoute,decodePolyline };

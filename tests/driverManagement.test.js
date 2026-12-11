@@ -40,3 +40,11 @@ test('archive disables access and duty while preserving records',async t=>{
 test('unfinished rides and cross-branch access prevent archive',async t=>{
   const f=fixture(t,{busy:true});await assert.rejects(f.call(archive),{status:409});await assert.rejects(f.call(archive,{}, {id:3,role:'ADMIN',branchId:2,permissions:['drivers.manage']}),{status:403});assert.equal(f.user.active,true);assert.equal(f.events.length,0);
 });
+
+test('the assigned verification permission works without edit or archive permission',async t=>{
+  const driver=fixture(t);
+  const verifier={id:3,role:'ADMIN',branchId:1,permissions:['drivers.verify']};
+  await assert.rejects(driver.call(archive,{},verifier),{status:403});
+  await driver.call(verify,{approved:true},verifier);
+  assert.equal(driver.profile.verification,'APPROVED');
+});

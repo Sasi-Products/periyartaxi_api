@@ -1,14 +1,16 @@
 import _pkg_sequelize from "sequelize";
 import { Ride, RideOffer, RideDriver, User, DriverProfile, DriverLocation, DriverShift, Assignment, Vehicle, RideEvent, sequelize } from "../models/index.js";
-import { freshDriverFix } from "./customerRideView.js";
+import { currentGps, confirmedPosition } from "./manualDriverPosition.js";
+import { ManualDriverPosition } from "../models/ManualDriverPosition.js";
 import { kmBetween } from "../utils/geo.js";
+import { taxiArea } from "./nearbyTaxiAreas.js";
 import { notify, notifyRide } from "./fcm.js";
 import { emitRide } from "./socket.js";
 import { fail } from "../utils/http.js";
 const {Op} = _pkg_sequelize;
 
 const ACTIVE=['ASSIGNED','ARRIVING','IN_PROGRESS'];
-async function eligibleDrivers(ride,transaction){
+async function eligibleDrivers(ride,transaction,{previewPositions=false}={}){
  const now=new Date(),at=ride.scheduledAt&&ride.scheduledAt>now?ride.scheduledAt:now;
  const users=await User.findAll({transaction,where:{role:'DRIVER',branchId:ride.branchId,active:true}});
  const output=[];
@@ -20,21 +22,30 @@ async function eligibleDrivers(ride,transaction){
     !(p.rentCapabilities || []).includes(ride.customerVehicle.category))continue;
   const shift=await DriverShift.findOne({transaction,where:{driverId:u.id,branchId:ride.branchId,active:true,startsAt:{[Op.lte]:at},[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:at}}]}});if(!shift)continue;
   const loc=await DriverLocation.findOne({transaction,where:{driverId:u.id}});
-  if(loc?.branchId!==ride.branchId || !freshDriverFix(loc,now.getTime(),Math.min(Number(process.env.LOCATION_STALE_SECONDS)||120,120)))continue;
-  const km=kmBetween({lat:loc.lat,lng:loc.lng},ride.pickup);if(km>Number(process.env.DISPATCH_RADIUS_KM||20))continue;
+  // Use a recent real device fix first. An operator-confirmed position is a
+  // separate, expiring dispatch hint, not a simulated GPS update.
+  let fix=currentGps(loc,ride.branchId,now.getTime(),Math.min(Number(process.env.LOCATION_STALE_SECONDS)||120,120));
+  if(!fix){
+   if(!p.licenseNumber||!p.licenseExpiry||p.licenseExpiry<now.toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})||p.backgroundCheckStatus==='FLAGGED')continue;
+   const manual=await ManualDriverPosition.findByPk(u.id,{transaction});
+   fix=confirmedPosition(manual,shift,ride.branchId,now.getTime());
+   if(fix && new Date(manual.expiresAt)<=at)fix=null;
+  }
+  if(!fix)continue;
+  const km=kmBetween(fix,ride.pickup);if(km>Number(process.env.DISPATCH_RADIUS_KM||20))continue;
   const busy=await Ride.count({transaction,where:{assignedDriverId:u.id,status:{[Op.in]:ACTIVE}}});
   const engaged=await RideDriver.count({transaction,where:{driverId:u.id,status:'ASSIGNED',rideId:{[Op.ne]:ride.id}}});
   if(busy||engaged)continue;
   let vehicleId=null;
   if(!['DRIVER_RENT','VALET'].includes(ride.service)){
    const a=await Assignment.findOne({transaction,where:{driverId:u.id,branchId:ride.branchId,active:true,startsAt:{[Op.lte]:at},endsAt:{[Op.gt]:at}}});if(!a)continue;
-   const vehicle=await Vehicle.findByPk(a.vehicleId,{transaction});if(!vehicle||!vehicle.active||vehicle.verification!=='APPROVED'||(vehicle.vehicleStatus&&vehicle.vehicleStatus!=='AVAILABLE')||vehicle.type!==ride.vehicleType||vehicle.branchId!==ride.branchId||/^DEMO-/i.test(vehicle.registration||''))continue;
+   const vehicle=await Vehicle.findByPk(a.vehicleId,{transaction});if(!vehicle||!vehicle.active||vehicle.verification!=='APPROVED'||(vehicle.vehicleStatus&&vehicle.vehicleStatus!=='AVAILABLE')||((!previewPositions||ride.vehicleType!=="ALL")&&vehicle.type!==ride.vehicleType)||vehicle.branchId!==ride.branchId||/^DEMO-/i.test(vehicle.registration||''))continue;
    const day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
    if(['insuranceExpiry','pollutionExpiry','permitExpiry','fitnessExpiry'].some(field=>vehicle[field]&&vehicle[field]<day))continue;
    if(vehicle.ownershipType==='ATTACHED'&&vehicle.attachmentTerms?.endDate&&vehicle.attachmentTerms.endDate<day)continue;
    vehicleId=vehicle.id;
   }
-  output.push({driverId:u.id,vehicleId,km});
+  output.push({driverId:u.id,vehicleId,km,...(previewPositions?{previewCell:taxiArea(fix)}:{})});
  }
  return output.sort((a,b)=>a.km-b.km);
 }
