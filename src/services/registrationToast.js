@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { verifySupportLoginOtp } from './supportLoginOtp.js';
+import { supportLoginEnabled } from './supportLoginOtpPolicy.js';
 import bcrypt from 'bcryptjs';
 import Sequelize from 'sequelize';
 import { User, Otp, CustomerProfile, sequelize } from '../models/index.js';
@@ -34,7 +36,7 @@ function scope(phone) {
 export async function requestRegistrationToast(value) {
   ensureEnabled();
   const phone = number(value);
-  if (!await available(phone)) unavailable();
+  if (!await available(phone)) { if (!supportLoginEnabled()) unavailable(); return {message:'Contact Periyar Taxi support for your one-time sign-in code.',expiresInSeconds:300,registrationOnly:false}; }
   const recent = await Otp.findOne({where:scope(phone),order:[['createdAt','DESC'],['id','DESC']]});
   if (recent && Date.now()-new Date(recent.createdAt).getTime()<60_000) fail(429,'Wait 60 seconds before requesting another code');
   const code = String(crypto.randomInt(100000,1000000));
@@ -47,6 +49,12 @@ export async function verifyRegistrationToast(value, code, name) {
   ensureEnabled();
   const phone = number(value);
   if (!/^\d{6}$/.test(String(code ?? ''))) fail(400,'Enter six-digit code');
+  if (!await available(phone)) {
+    if (!supportLoginEnabled()) unavailable();
+    const result = await verifySupportLoginOtp(phone,code);
+    if (!result) fail(401,'Invalid or expired sign-in code. Contact support for a new code.','OTP_INVALID');
+    return result;
+  }
   try {
     const result = await sequelize.transaction(async transaction => {
       const record = await Otp.findOne({where:scope(phone),order:[['createdAt','DESC'],['id','DESC']],transaction,lock:transaction.LOCK.UPDATE});

@@ -4,6 +4,7 @@ import { stagingOtpEnabled, stagingOtpRequested, STAGING_HASH_PREFIX } from '../
 import { manualOtpEnabled, MANUAL_HASH_PREFIX, canonicalManualMobile } from '../services/manualCustomerOtpPolicy.js';
 import { requestManualCustomerOtp, verifyManualCustomerOtp } from '../services/manualCustomerOtp.js';
 import { registrationToastRequested, REGISTRATION_HASH_PREFIX } from '../services/registrationToastPolicy.js';
+import { SUPPORT_LOGIN_PREFIX } from '../services/supportLoginOtpPolicy.js';
 import { requestRegistrationToast, verifyRegistrationToast } from '../services/registrationToast.js';
 const { Op } = Sequelize;
 import crypto from "crypto";
@@ -22,7 +23,7 @@ export const login =wrap(async(req,res)=>{requireFields(req.body,['username','pa
 // Staging, manual and new-registration hashes must not be accepted by the normal SMS flow.
 const otpHashScope = staging => staging
   ? { [Op.like]: `${STAGING_HASH_PREFIX}%` }
-  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }, { [Op.notLike]: `${REGISTRATION_HASH_PREFIX}%` }] };
+  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }, { [Op.notLike]: `${REGISTRATION_HASH_PREFIX}%` }, { [Op.notLike]: `${SUPPORT_LOGIN_PREFIX}%` }] };
 function otpTestMode() {
   const staging = stagingOtpEnabled();
   if (stagingOtpRequested() && !staging) fail(503, 'Test OTP is unavailable on this server.', 'STAGING_OTP_DISABLED');

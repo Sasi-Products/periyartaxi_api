@@ -1,10 +1,12 @@
 import express from 'express';
+import { issueSupportLoginOtp } from '../services/supportLoginOtp.js';
 import * as c from "../controllers/authController.js";
 import { auth, role } from "../middleware/auth.js";
 import rateLimit from "express-rate-limit";
 const r=express.Router();
 r.post('/login',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.login);
 r.post('/otp/request',rateLimit({windowMs:15*60_000,limit:5,standardHeaders:'draft-7',legacyHeaders:false}),c.otpRequest);
+r.post('/support-otp/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:15*60_000,limit:10,standardHeaders:'draft-7',legacyHeaders:false}),issueSupportLoginOtp);
 r.post('/otp/verify',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.otpVerify);
 r.post('/refresh',rateLimit({windowMs:60_000,limit:120}),c.refresh);
 r.post('/session/upgrade',auth,role('CUSTOMER'),c.upgradeLegacy);
