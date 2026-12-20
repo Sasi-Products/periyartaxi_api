@@ -26,12 +26,48 @@ async function issue(u,m,transaction){
  const row=await Otp.create({mobile:m,codeHash:prefix+await bcrypt.hash(code,12),expiresAt:new Date(Date.now()+300000)},{transaction});
  return {code,row};
 }
+const grantPrefix = 'driver-demo-grant:';
+const demoEnabled = () => supportMode() && process.env.DRIVER_DEMO_OTP_ENABLED === 'true';
+const grantHash = (id, secret) => grantPrefix + id + ':' + crypto.createHash('sha256').update(secret).digest('hex');
+export const issueDriverDemoGrant = wrap(async(req,res)=>{
+ if(!demoEnabled())fail(403,'Demo login disabled');
+ if(req.user?.role !== 'SUPER_ADMIN')fail(403,'Super administrator required');
+ const reference=String(req.body.verificationReference||'').trim();
+ if(req.body.identityConfirmed!==true || reference.length<8 || reference.length>200)fail(400,'Confirm identity and provide a verification reference');
+ const secret=crypto.randomBytes(32).toString('hex');
+ await sequelize.transaction(async transaction=>{
+  const u=await User.findByPk(req.params.id,{transaction,lock:transaction.LOCK.UPDATE});
+  if(!u||u.role!=='DRIVER'||!u.active||u.mustChangePassword)fail(404,'Eligible driver not found');
+  const m=phone(String(u.mobile||'').replace(/^91(?=\d{10}$)/,''));
+  const matched=await find(m,transaction);if(String(matched?.id)!==String(u.id))fail(409,'Contact conflict');
+  await Otp.update({usedAt:new Date()},{where:{mobile:m,usedAt:null,codeHash:{[Op.like]:grantPrefix+'%'}},transaction});
+  await Otp.create({mobile:m,codeHash:grantHash(u.id,secret),expiresAt:new Date(Date.now()+300000)},{transaction});
+  await AuditLog.create({actorId:req.user.id,action:'DRIVER_DEMO_GRANT_ISSUED',entity:'User',entityId:String(u.id),after:{verificationReference:reference},ip:req.ip},{transaction});
+ });
+ res.set('Cache-Control','no-store');res.json({demoGrant:secret,expiresInSeconds:300});
+});
 export const requestDriverOtp=wrap(async(req,res)=>{
  const m=phone(req.body.mobile);res.set('Cache-Control','no-store');
  if(isLocalDriverDebugRequest(req)) {
   const target = await registration.target(m);
   const code = issueLocalDriverOtp(m,target);
   return res.json({message:'Local test code generated',expiresInSeconds:300,developmentOtp:code});
+ }
+ if(req.body.demoGrant !== undefined){
+  if(!demoEnabled())fail(403,'Demo login disabled');
+  const secret=String(req.body.demoGrant||'');
+  if(!/^[a-f0-9]{64}$/.test(secret))fail(401,'Invalid or expired demo authorization');
+  const code=await sequelize.transaction(async transaction=>{
+   const u=await find(m,transaction);if(!u)fail(401,'Invalid or expired demo authorization');
+   await u.reload({transaction,lock:transaction.LOCK.UPDATE});
+   if(!u.active||u.role!=='DRIVER'||u.mustChangePassword||phone(String(u.mobile||'').replace(/^91(?=\d{10}$)/,''))!==m)fail(401,'Invalid or expired demo authorization');
+   const row=await Otp.findOne({where:{mobile:m,codeHash:grantHash(u.id,secret),usedAt:null},transaction,lock:transaction.LOCK.UPDATE});
+   if(!row||row.expiresAt<=new Date())fail(401,'Invalid or expired demo authorization');
+   const result=await issue(u,m,transaction);
+   await row.update({usedAt:new Date()},{transaction});
+   return result.code;
+  });
+  return res.json({message:'Sign-in code generated',expiresInSeconds:300,developmentOtp:code});
  }
  if(supportMode())return res.json({message:'Contact your administrator for a sign-in code',expiresInSeconds:300});
  const result=await sequelize.transaction(async transaction=>{

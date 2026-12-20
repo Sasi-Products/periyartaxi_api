@@ -1,4 +1,4 @@
-import { requestDriverOtp, verifyDriverOtp, issueDriverSupportOtp } from '../controllers/driverOtpController.js';
+import { requestDriverOtp, verifyDriverOtp, issueDriverSupportOtp, issueDriverDemoGrant } from '../controllers/driverOtpController.js';
 import driverOtpRateLimit from 'express-rate-limit';
 import express from 'express';
 import { issueSupportLoginOtp } from '../services/supportLoginOtp.js';
@@ -25,5 +25,6 @@ r.post('/driver-otp/verify',
     verifyDriverOtp);
 
 r.post('/driver-support-otp/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:900000,limit:10}),issueDriverSupportOtp);
+r.post('/driver-demo-grant/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:900000,limit:10}),issueDriverDemoGrant);
 export default r;
 
