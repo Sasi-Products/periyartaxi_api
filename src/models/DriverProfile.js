@@ -5,6 +5,7 @@ const { Model, DataTypes } = _pkg_sequelize;
 class DriverProfile extends Model {}
 export default (sequelize) => {
  DriverProfile.init({
+  preferredLanguage: {type: DataTypes.ENUM('en','ta','hi','te','kn','ml','mr','bn','gu','pa','or','as','ur','sa','ne','brx','doi','ks','kok','mai','mni','sat','sd'), allowNull:false, defaultValue:"en"},
   userId: {type: DataTypes.INTEGER.UNSIGNED, allowNull: false, unique: true},
   kind: {type: DataTypes.ENUM('ACTING','PERMANENT'), defaultValue: 'PERMANENT'},
   licenseNumber: DataTypes.STRING(100),

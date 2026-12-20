@@ -3,6 +3,7 @@ const { Model, DataTypes } = _pkg_sequelize;
 class User extends Model {}
 export default (sequelize) => {
  User.init({
+  preferredLanguage: {type: DataTypes.ENUM('en','ta','hi','te','kn','ml','mr','bn','gu','pa','or','as','ur','sa','ne','brx','doi','ks','kok','mai','mni','sat','sd'), allowNull:false, defaultValue:"en"},
   username: { type: DataTypes.STRING(80), unique: true, allowNull: true },
   mobile: { type: DataTypes.STRING(20), unique: true, allowNull: true },
   // Unverified registration contact; never used for mobile login or matching existing accounts.

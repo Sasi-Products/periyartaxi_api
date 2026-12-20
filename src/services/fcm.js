@@ -1,3 +1,4 @@
+import {t} from '../utils/i18n.js';
 import fs from 'node:fs';
 import admin from 'firebase-admin';
 import {QueryTypes} from 'sequelize';
@@ -50,13 +51,9 @@ async function notify(userId,title,body,data={},eventKey){
   }catch(error){console.error('FCM send failed:',error.name)}
 }
 
-const rideTitles={ASSIGNED:'Driver assigned',ARRIVING:'Your driver is approaching',IN_PROGRESS:'Trip started',
-  COMPLETED:'Trip completed',CANCELLED:'Booking cancelled'};
-function notifyRide(ride){
-  const title=rideTitles[ride.status];
-  if(!ride.customerId||!title)return;
-  return notify(ride.customerId,title,'Open Periyar Taxi for booking details.',
-    {rideId:ride.id,type:'ride.status'},'ride:'+ride.id+':'+ride.status)
-    .catch(error=>console.error('Ride notification unavailable:',error.name));
+export async function notifyLocalized(userId,key,data={},eventKey){
+ try{const user=await User.findByPk(userId,{attributes:['preferredLanguage','active']});if(!user?.active)return;const lang=user.preferredLanguage;await notify(userId,t(lang,key),t(lang,'RIDE_DETAILS'),{...data,messageKey:key},eventKey);}catch(error){console.error('Localized notification unavailable:',error.name);}
 }
+const rideTitles={ASSIGNED:'RIDE_ACCEPTED',ARRIVING:'DRIVER_ARRIVED',IN_PROGRESS:'TRIP_STARTED',COMPLETED:'TRIP_COMPLETED',CANCELLED:'RIDE_CANCELLED'};
+function notifyRide(ride){const key=rideTitles[ride.status];if(!ride.customerId||!key)return;return notifyLocalized(ride.customerId,key,{rideId:ride.id,type:'ride.status'},'ride:'+ride.id+':'+ride.status);}
 export {notify,notifyRide};

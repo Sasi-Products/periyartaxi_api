@@ -1,3 +1,4 @@
+import {inputLanguage,requireLanguage,legacyLanguage} from '../utils/i18n.js';
 import Sequelize from 'sequelize';
 import { sequelize, User, CustomerProfile, Ride } from '../models/index.js';
 import { wrap, fail, positive } from '../utils/http.js';
@@ -8,7 +9,7 @@ const { Op, fn, col, literal } = Sequelize;
 
 const clean = (value, max = 250) => String(value ?? '').trim().slice(0, max);
 const pageArgs = query => ({ page: Math.max(1, Math.min(10000, Number.parseInt(query.page, 10) || 1)), pageSize: Math.max(1, Math.min(100, Number.parseInt(query.pageSize, 10) || 20)) });
-const safeUser = row => ({ id: row.id, name: row.name, mobile: row.mobile, unverifiedMobile: row.unverifiedMobile ?? null, active: row.active, createdAt: row.createdAt });
+const safeUser = row => ({ id: row.id, name: row.name, mobile: row.mobile, unverifiedMobile: row.unverifiedMobile ?? null, active: row.active, preferredLanguage:row.preferredLanguage, preferred_language:row.preferredLanguage, createdAt: row.createdAt });
 const optionalMobile = value => clean(value) ? checkMobile(value) : null;
 const summaryAttrs = [
   'customerId',
@@ -26,6 +27,7 @@ export const list = wrap(async (req, res) => {
   const branchId = req.user.role === 'ADMIN' ? Number(req.user.branchId) : (req.query.branchId ? positive(req.query.branchId, 'branch ID') : null);
   if (req.user.role === 'ADMIN' && (!Number.isSafeInteger(branchId) || branchId < 1)) fail(403, 'Admin branch is not configured');
   const where = { role: 'CUSTOMER' };
+  if(req.query.preferredLanguage||req.query.preferred_language)where.preferredLanguage=requireLanguage(req.query.preferredLanguage||req.query.preferred_language);
   if (search) where[Op.or] = [{ name: { [Op.like]: `%${search}%` } }, { mobile: { [Op.like]: `%${search}%` } }, { unverifiedMobile: { [Op.like]: `%${search}%` } }];
   if (branchId) where.id = { [Op.in]: await branchCustomerIds(branchId) };
   if (source && source !== 'ALL') {
@@ -35,7 +37,7 @@ export const list = wrap(async (req, res) => {
     if (branchId) where.id[Op.in] = where.id[Op.in].filter(id => filtered.has(Number(id)));
     else where.id = { [Op.in]: [...filtered] };
   }
-  const { count, rows } = await User.findAndCountAll({ where, attributes: ['id', 'name', 'mobile', 'unverifiedMobile', 'active', 'createdAt'], order: [['id', 'DESC']], limit: pageSize, offset: (page - 1) * pageSize });
+  const { count, rows } = await User.findAndCountAll({ where, attributes: ['id', 'name', 'mobile', 'unverifiedMobile', 'active', 'createdAt', 'preferredLanguage'], order: [['id', 'DESC']], limit: pageSize, offset: (page - 1) * pageSize });
   const ids = rows.map(row => row.id);
   const [profiles, summaries] = await Promise.all([
     CustomerProfile.findAll({ where: { userId: { [Op.in]: ids } } }),
@@ -63,8 +65,8 @@ export const create = wrap(async (req, res) => {
   const customerType = req.body.customerType === 'BUSINESS' ? 'BUSINESS' : 'INDIVIDUAL';
   if (m && await findCustomerByPhone(m)) fail(409, 'Mobile number already registered. Select the existing customer instead of creating a duplicate.');
   const row = await sequelize.transaction(async t => {
-    const user = await User.create({ name, mobile: m, role: 'CUSTOMER', branchId: null, active: true }, { transaction: t });
-    await CustomerProfile.create({ userId: user.id, branchId, createdVia: req.user.role, createdBy: req.user.id, customerType, address: clean(req.body.address, 1500) || null, notes: clean(req.body.notes, 2000) || null, alternateMobile: optionalMobile(req.body.alternateMobile), preferredLanguage: ['TAMIL', 'ENGLISH', 'OTHER'].includes(req.body.preferredLanguage) ? req.body.preferredLanguage : 'TAMIL' }, { transaction: t });
+    const user = await User.create({ name, mobile: m, role: 'CUSTOMER', branchId: null, active: true, preferredLanguage:inputLanguage(req.body)??'en' }, { transaction: t });
+    await CustomerProfile.create({ userId: user.id, branchId, createdVia: req.user.role, createdBy: req.user.id, customerType, address: clean(req.body.address, 1500) || null, notes: clean(req.body.notes, 2000) || null, alternateMobile: optionalMobile(req.body.alternateMobile), preferredLanguage: legacyLanguage(user.preferredLanguage) }, { transaction: t });
     return user;
   });
   await audit(req, 'CUSTOMER_CREATED', 'User', row.id, null, { name: row.name, mobile: !!row.mobile, branchId });
@@ -90,13 +92,11 @@ export const update = wrap(async (req, res) => {
     if (!['BUSINESS', 'INDIVIDUAL'].includes(req.body.customerType)) fail(400, 'Invalid customer type');
     changes.customerType = req.body.customerType;
   }
-  if (req.body.preferredLanguage !== undefined) {
-    if (!['TAMIL', 'ENGLISH', 'OTHER'].includes(req.body.preferredLanguage)) fail(400, 'Invalid language');
-    changes.preferredLanguage = req.body.preferredLanguage;
-  }
+  const lang=inputLanguage(req.body);
+  if(lang!==undefined)changes.preferredLanguage=legacyLanguage(lang);
   // Never let staff alter an OTP login mobile from an unverified CRM edit.
   await sequelize.transaction(async t => {
-    if (name !== undefined) await user.update({ name }, { transaction: t });
+    if (name !== undefined||lang!==undefined) await user.update({...(name!==undefined?{name}:{}),...(lang!==undefined?{preferredLanguage:lang}:{})}, { transaction: t });
     if (profile) await profile.update(changes, { transaction: t });
     else await CustomerProfile.create({ userId: user.id, branchId: req.user.branchId || null, createdVia: 'LEGACY', ...changes }, { transaction: t });
   });

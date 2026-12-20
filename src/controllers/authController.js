@@ -70,7 +70,7 @@ export const otpVerify = wrap(async (req,res) => {
     if (!manual) fail(401,'Invalid or expired OTP','OTP_INVALID');
     const u = manual.user;
     res.json({ token: manual.token, refreshToken: manual.refreshToken,
-      user: { id: u.id, name: u.name, mobile: u.mobile, role: u.role, active: u.active, tokenVersion: u.tokenVersion } });
+      user: { id: u.id, name: u.name, mobile: u.mobile, role: u.role, active: u.active, tokenVersion: u.tokenVersion, preferredLanguage:u.preferredLanguage } });
     return;
   }
   const result=await sequelize.transaction(async transaction => {

@@ -15,7 +15,7 @@ const scope=m=>({mobile:m,usedAt:null,codeHash:{[Op.like]:prefix+'%'}});
 async function respondWithDriverToken(res,user) {
  res.set('Cache-Control','no-store');
  const tokens=await openSession(user);
- res.json({...tokens,user:{id:user.id,name:user.name,mobile:user.mobile,role:user.role}});
+ res.json({...tokens,user:{id:user.id,name:user.name,mobile:user.mobile,role:user.role,preferredLanguage:user.preferredLanguage}});
 }
 const supportMode = () => process.env.DRIVER_OTP_DELIVERY === 'support';
 async function issue(u,m,transaction){

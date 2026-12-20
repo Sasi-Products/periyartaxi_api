@@ -436,6 +436,7 @@ export const arrive = wrap(async (req,res) => {
  if (!changed) fail(409,'Invalid trip status');
  await ride.reload();
  await changeEvent(req,ride,'DRIVER_ARRIVING');
+ await notifyRide(ride);
  res.json(ride);
 });
 // START and END have distinct random, short-lived, one-use passenger OTPs.

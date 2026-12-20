@@ -1,3 +1,4 @@
+import {localizedError} from './utils/i18n.js';
 import adminDriverWalletRoutes from './routes/adminDriverWalletRoutes.js';
 import {fileURLToPath} from 'node:url';
 import rateLimit from 'express-rate-limit';
@@ -83,6 +84,6 @@ app.use((err,req,res,next)=>{
   process.env.NODE_ENV === 'development'
    ? err.message : 'Internal service error');
 }
- res.status(status).json({error:status>=500?'The service is temporarily unavailable. Please retry.':message,code});
+ res.status(status).json({error:localizedError(req,status,code,status>=500?'The service is temporarily unavailable. Please retry.':message),code});
 });
 export default app;

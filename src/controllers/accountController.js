@@ -1,3 +1,5 @@
+import {inputLanguage,requireLanguage,legacyLanguage} from '../utils/i18n.js';
+import {audit} from '../services/audit.js';
 import crypto from 'node:crypto';
 import { Op, QueryTypes } from 'sequelize';
 import { AuditLog, CustomerProfile, CustomerSession, Ride, User, sequelize } from '../models/index.js';
@@ -34,14 +36,14 @@ async function profile(user,t){
   ]);
   return {name:user.name,mobile:user.mobile ?? user.unverifiedMobile ?? null,verified:Boolean(details?.mobileVerifiedAt),
     registrationOnly:Boolean(user.unverifiedMobile && !user.mobile),
-    language:details?.preferredLanguage??'TAMIL',email:prefs?.email??null,
+    preferredLanguage:user.preferredLanguage,language:legacyLanguage(user.preferredLanguage),email:prefs?.email??null,
     photo:prefs?.photo?.toString('base64')??null,ridePush:prefs?Boolean(prefs.ride_push):true,
     offersPush:prefs?Boolean(prefs.offers_push):false};
 }
 export const getProfile=wrap(async(req,res)=>res.json(await profile(req.user)));
 export const updateProfile=wrap(async(req,res)=>{
   const body=req.body, name=text(body.name,140), email=text(body.email,254)||null;
-  if(!name||!['TAMIL','ENGLISH','OTHER'].includes(body.language)||typeof body.ridePush!=='boolean'||typeof body.offersPush!=='boolean')
+  if(!name||(body.language===undefined&&body.preferredLanguage===undefined)||typeof body.ridePush!=='boolean'||typeof body.offersPush!=='boolean')
     fail(400,'Enter a name, language and notification preferences');
   if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail(400,'Enter a valid email address');
   const photo=body.photo===undefined?undefined:body.photo===null?null:Buffer.from(text(body.photo,360000),'base64');
@@ -50,9 +52,10 @@ export const updateProfile=wrap(async(req,res)=>{
   const id=req.user.id;
   res.json(await tx(async t=>{
     const user=await User.findByPk(id,{transaction:t,lock:t.LOCK.UPDATE});
-    await user.update({name},{transaction:t});
+    const lang=inputLanguage(body)??(body.language==='OTHER'&&legacyLanguage(user.preferredLanguage)==='OTHER'?user.preferredLanguage:requireLanguage(body.language));
+    await user.update({name,preferredLanguage:lang},{transaction:t});
     const [details]=await CustomerProfile.findOrCreate({where:{userId:id},defaults:{createdVia:'APP'},transaction:t});
-    await details.update({preferredLanguage:body.language},{transaction:t});
+    await details.update({preferredLanguage:legacyLanguage(lang)},{transaction:t});
     await query(`INSERT INTO customer_account_preferences (user_id,email,ride_push,offers_push)
       VALUES (:id,:email,:ridePush,:offersPush) ON DUPLICATE KEY UPDATE email=VALUES(email),ride_push=VALUES(ride_push),offers_push=VALUES(offers_push)`,
       {id,email,ridePush:body.ridePush,offersPush:body.offersPush},t);
@@ -262,3 +265,5 @@ export const deactivateDriver=wrap(async(req,res)=>{
  });
  sessionEvents.emit('user',req.user.id);res.json({message:'Account deactivated; trip and financial history retained'});
 });
+
+export const updateLanguage=wrap(async(req,res)=>{const lang=inputLanguage(req.body)??requireLanguage(req.body.language);const before=req.user.preferredLanguage;await req.user.update({preferredLanguage:lang});await audit(req,'LANGUAGE_UPDATED','User',req.user.id,{preferredLanguage:before},{preferredLanguage:lang});res.json({preferredLanguage:lang});});

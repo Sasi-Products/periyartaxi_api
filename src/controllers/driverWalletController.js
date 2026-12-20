@@ -1,3 +1,4 @@
+import {notifyLocalized} from '../services/fcm.js';
 import {walletSettings,requireWalletSettings} from '../services/driverWalletSettings.js';
 import crypto from 'node:crypto';
 import Razorpay from 'razorpay';
@@ -59,7 +60,7 @@ export const verifyDeposit=wrap(async(req,res)=>{
  if(r.status==='COMPLETED'){if(r.providerPaymentId!==p)fail(409,'Already settled');return r;}
  if(r.status!=='PENDING')fail(409,'Order not pending');
  await change(w,paise(r.amount),0,0,transaction);await r.update({status:'COMPLETED',providerPaymentId:p},{transaction});return r;
- });res.json({id:result.id,status:result.status});
+ });await notifyLocalized(id,'WALLET_CREDIT',{type:'wallet',transactionId:result.id},'wallet:deposit:'+result.id);res.json({id:result.id,status:result.status});
 });
 export const withdraw=wrap(async(req,res)=>{
  requireEnabled();const id=req.user.id,n=amount(req.body.amount),ref=key(req.body.requestKey);
@@ -75,7 +76,7 @@ export const withdraw=wrap(async(req,res)=>{
  await change(w,-n,n,0,transaction);
  const p=await Payout.create({driverId:id,amount:rupees(n),method,...details,status:'PENDING',requestKey:ref},{transaction});
  await Ledger.create({driverId:id,type:'WITHDRAWAL',direction:'DEBIT',amount:rupees(n),status:'PENDING',referenceId:String(p.id)},{transaction});return p;
- });res.status(201).json({id:result.id,status:result.status,amount:result.amount});
+ });await notifyLocalized(id,'PAYOUT_REQUESTED',{type:'wallet',payoutId:result.id},'wallet:request:'+result.id);res.status(201).json({id:result.id,status:result.status,amount:result.amount});
 });
 export const listPayouts=wrap(async(req,res)=>{
  requireEnabled();const p=page(req),status=req.query.status,where={};
@@ -96,7 +97,7 @@ export const settle=paid=>wrap(async(req,res)=>{
  await l.update({status:paid?'COMPLETED':'REJECTED',note},{transaction});
  await p.update({status,adminNote:note,processedBy:req.user.id,processedAt:new Date(),paymentReference:reference},{transaction});
  await audit(req,'DRIVER_PAYOUT_'+status,p.id,{amount:p.amount,note,paymentReference:reference},transaction);return p;
- });res.json({id:result.id,status:result.status});
+ });await notifyLocalized(result.driverId,paid?'PAYOUT_PAID':'PAYOUT_REJECTED',{type:'wallet',payoutId:result.id},'wallet:settle:'+result.id);res.json({id:result.id,status:result.status});
 });
 export const adjust=wrap(async(req,res)=>{
  requireEnabled();const id=req.params.driverId,n=amount(req.body.amount),ref=key(req.body.requestKey),note=text(req.body.note,500),direction=req.body.direction;

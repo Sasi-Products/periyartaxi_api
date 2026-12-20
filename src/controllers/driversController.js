@@ -1,3 +1,5 @@
+import {inputLanguage,requireLanguage} from '../utils/i18n.js';
+import {notifyLocalized} from '../services/fcm.js';
 import bcrypt from 'bcryptjs';
 import SequelizePkg from 'sequelize';
 const { Op } = SequelizePkg;
@@ -130,17 +132,18 @@ async function findDriver(req, param = req.params.id) {
 
 export const list = wrap(async (req, res) => {
   const where = { role: 'DRIVER' };
+  if(req.query.preferredLanguage||req.query.preferred_language)where.preferredLanguage=requireLanguage(req.query.preferredLanguage||req.query.preferred_language);
   if (req.user.role === 'ADMIN') where.branchId = req.user.branchId;
   else if (req.query.branchId) where.branchId = positive(req.query.branchId);
   const users = await User.findAll({ where, attributes: { exclude: ['passwordHash'] }, order: [['id', 'DESC']] });
   const profiles = await DriverProfile.findAll({ where: { userId: { [Op.in]: users.map((user) => user.id) } } });
   const lookup = new Map(profiles.map((p) => [p.userId, p.toJSON()]));
-  res.json(users.map((user) => ({ ...user.toJSON(), profile: lookup.get(user.id) || null })));
+  res.json(users.map((user) => ({ ...user.toJSON(), preferred_language:user.preferredLanguage, profile: lookup.get(user.id) || null })));
 });
 export const profile = wrap(async (req, res) => {
   const { user, profile: p } = await findDriver(req, req.user.role === 'DRIVER' ? 'me' : req.params.id);
   const safe = user.toJSON(); delete safe.passwordHash;
-  res.json({ user: safe, profile: p });
+  res.json({ user: safe, profile: p, preferredLanguage:user.preferredLanguage });
 });
 
 // One transaction creates login and driver profile, and private files are cleaned up if it fails.
@@ -228,7 +231,9 @@ export const updateProfile = wrap(async (req, res) => {
   }
   const sensitiveUpdate = ['licenseNumber', 'licenseExpiry', 'aadhaarLast4', 'documents'].some((key) => fields[key] !== undefined);
   if (sensitiveUpdate) Object.assign(fields, { verification: 'NOT_SUBMITTED', available: false });
-  await p.update(fields);
+  const lang=inputLanguage(req.body);
+  await sequelize.transaction(async transaction=>{if(lang!==undefined)await user.update({preferredLanguage:lang},{transaction});await p.update(fields,{transaction});});
+  await p.reload();
   await audit(req, 'DRIVER_PROFILE_UPDATED', 'DriverProfile', p.id, null, { fields: Object.keys(fields) });
   res.json(p);
 });
@@ -306,6 +311,7 @@ export const editDetails = wrap(async (req, res) => {
   if (fields.overtimeRate === null) fields.overtimeRate = 0;
   if (fields.salaryRate === null) fields.salaryRate = 0;
   const changes = {};
+  const lang=inputLanguage(body);if(lang!==undefined)changes.preferredLanguage=lang;
   if (body.name !== undefined) { changes.name = text(body.name,140); if (changes.name.length < 3) fail(400,'Driver full name required'); }
   if (body.username !== undefined) { changes.username = text(body.username,80); if (!/^[a-zA-Z][a-zA-Z0-9_.-]{3,39}$/.test(changes.username)) fail(400,'Username must contain 4–40 letters, numbers, dots, underscores or hyphens'); }
   if (body.mobile !== undefined) changes.mobile = mobile(body.mobile);
@@ -390,6 +396,7 @@ export const verify = wrap(async (req, res) => {
     await recordDriverAudit(req,transaction,'DRIVER_VERIFICATION',p.id,before,{verification:p.verification,approved});
     return p;
   });
+  await notifyLocalized(p.userId,approved?'DRIVER_APPROVED':'DRIVER_REJECTED');
   res.json(p);
 });
 export const adminAvailability = wrap(async (req,res) => {

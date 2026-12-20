@@ -4,7 +4,7 @@ import { currentGps, confirmedPosition } from "./manualDriverPosition.js";
 import { ManualDriverPosition } from "../models/ManualDriverPosition.js";
 import { kmBetween } from "../utils/geo.js";
 import { taxiArea } from "./nearbyTaxiAreas.js";
-import { notify, notifyRide } from "./fcm.js";
+import { notifyLocalized, notifyRide } from "./fcm.js";
 import { emitRide } from "./socket.js";
 import { fail } from "../utils/http.js";
 const {Op} = _pkg_sequelize;
@@ -84,8 +84,7 @@ async function dispatch(rideId,{retry=false}={}) {
  });
  if (!result) return;
  if (result.offer) {
-  await notify(result.offer.driverId, 'New Periyar Taxi trip',
-    `${result.ride.service} • ${result.ride.pickupAddress || 'Pickup location'}`, {rideId});
+  await notifyLocalized(result.offer.driverId,'NEW_TRIP',{rideId});
  }
  // Emit the persisted state in case a cancellation happened while sending the notice.
  const latest = await Ride.findByPk(rideId);
