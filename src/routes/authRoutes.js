@@ -1,3 +1,4 @@
+import demoRoutes from './publicDriverDemoRoutes.js';
 import { requestDriverOtp, verifyDriverOtp, issueDriverSupportOtp, issueDriverDemoGrant } from '../controllers/driverOtpController.js';
 import driverOtpRateLimit from 'express-rate-limit';
 import express from 'express';
@@ -6,6 +7,7 @@ import * as c from "../controllers/authController.js";
 import { auth, role } from "../middleware/auth.js";
 import rateLimit from "express-rate-limit";
 const r=express.Router();
+r.use('/driver-demo',demoRoutes);
 r.post('/login',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.login);
 r.post('/otp/request',rateLimit({windowMs:15*60_000,limit:5,standardHeaders:'draft-7',legacyHeaders:false}),c.otpRequest);
 r.post('/support-otp/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:15*60_000,limit:10,standardHeaders:'draft-7',legacyHeaders:false}),issueSupportLoginOtp);

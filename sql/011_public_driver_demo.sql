@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS public_driver_demo_challenges (challenge_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, expires_at DATETIME NOT NULL, attempts INT UNSIGNED NOT NULL DEFAULT 0, INDEX (expires_at)) ENGINE=InnoDB;
