@@ -1,3 +1,4 @@
+import { requireApprovedDriver } from '../middleware/driverApproval.js';
 import express from 'express';
 import rateLimit from "express-rate-limit";
 import * as live from "../controllers/rideCommsController.js";
@@ -5,7 +6,7 @@ import * as c from "../controllers/tripsController.js";
 import * as ev from "../controllers/rideEvidenceController.js";
 import { auth, role, adminOnly } from "../middleware/auth.js";
 const startLimit=rateLimit({windowMs:15*60*1000,limit:12,standardHeaders:'draft-7',legacyHeaders:false});const r=express.Router();
-r.use(auth);
+r.use(auth,requireApprovedDriver);
 const liveLimit=rateLimit({windowMs:60000,limit:45,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-7',legacyHeaders:false});
 r.get('/nearby',role('CUSTOMER'),liveLimit,live.nearby);
 r.get('/:id/messages',role('CUSTOMER','DRIVER'),live.messages);

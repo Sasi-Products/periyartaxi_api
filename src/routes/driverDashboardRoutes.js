@@ -1,3 +1,4 @@
+import { requireApprovedDriver } from '../middleware/driverApproval.js';
 import {wallet,deposit,verifyDeposit,withdraw} from '../controllers/driverWalletController.js';
 import express from 'express';
 import Sequelize from 'sequelize';
@@ -6,7 +7,7 @@ import {Ride,RideDriver,RideOffer,Review,Payroll} from '../models/index.js';
 import {wrap,fail} from '../utils/http.js';
 const {Op}=Sequelize;
 const router=express.Router();
-router.use(auth,role('DRIVER'),(_req,res,next)=>{res.set('Cache-Control','private, no-store');next()});
+router.use(auth,role('DRIVER'),requireApprovedDriver,(_req,res,next)=>{res.set('Cache-Control','private, no-store');next()});
 const rideFields=['id','service','status','pickupAddress','dropoffAddress','pickup','dropoff','distanceKm','durationMinutes','estimatedFare','finalFare','paymentStatus','createdAt','endedAt','cancelReason'];
 router.get('/history',wrap(async(req,res)=>{
  const page=Number(req.query.page||1);if(!Number.isSafeInteger(page)||page<1||page>10000)fail(400,'Invalid page');
