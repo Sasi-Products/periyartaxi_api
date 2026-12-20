@@ -1,3 +1,4 @@
+import {accounts,ledger} from '../controllers/adminWalletSearchController.js';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import {auth, role, adminOnly} from '../middleware/auth.js';
@@ -12,6 +13,8 @@ router.post('/recharges/:id/verify',role('CUSTOMER'),mutations,wallet.verify);
 router.post('/recharges/:id/refresh',role('CUSTOMER'),mutations,wallet.refresh);
 router.post('/rides/:id/pay',role('CUSTOMER'),mutations,wallet.pay);
 router.post('/rides/:id/release',role('CUSTOMER'),mutations,wallet.release);
+router.get('/admin/accounts',adminOnly('wallet.view'),accounts(false));
+router.get('/admin/ledger',adminOnly('wallet.view'),ledger(false));
 router.get('/admin',adminOnly('wallet.view'),wallet.admin);
 router.post('/admin/customers/:id/adjust',adminOnly('wallet.adjust'),mutations,wallet.adjust);
 router.post('/admin/payments/:id/reverse',adminOnly('wallet.adjust'),mutations,wallet.reverse);

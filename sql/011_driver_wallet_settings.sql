@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS driver_wallet_settings (
+ id TINYINT UNSIGNED PRIMARY KEY,
+ commission_bps SMALLINT UNSIGNED NOT NULL,
+ min_payout_amount DECIMAL(14,2) NOT NULL,
+ updated_by INT UNSIGNED NULL,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ CHECK (id=1 AND commission_bps<=10000 AND min_payout_amount>0)
+) ENGINE=InnoDB;

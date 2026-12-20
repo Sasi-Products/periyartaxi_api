@@ -1,3 +1,4 @@
+import {requireWalletSettings} from './driverWalletSettings.js';
 import {sequelize,User,DriverWallet,DriverWalletTransaction,RideDriver} from '../models/index.js';
 import {fail} from '../utils/http.js';
 import {paise,rupees} from './paise.js';
@@ -18,8 +19,7 @@ export async function change(w,available,pending,earned,transaction){
 }
 export async function creditTrip(ride,transaction){
  if(!enabled())return;
- const bps=Number(process.env.DRIVER_COMMISSION_BPS);
- if(!process.env.DRIVER_COMMISSION_BPS||!Number.isInteger(bps)||bps<0||bps>10000)fail(503,'Configure driver commission basis points');
+ const {commission_bps:bps}=await requireWalletSettings(transaction);
  const links=await RideDriver.findAll({where:{rideId:ride.id,status:'ASSIGNED'},transaction,order:[['driverId','ASC']]});
  const ids=[...new Set(links.map(x=>x.driverId))];
  if(!ids.length)return;

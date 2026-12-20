@@ -1,3 +1,4 @@
+import {walletSettings,requireWalletSettings} from '../services/driverWalletSettings.js';
 import crypto from 'node:crypto';
 import Razorpay from 'razorpay';
 import Sequelize from 'sequelize';
@@ -26,7 +27,8 @@ export const wallet=wrap(async(req,res)=>{
  const where={driverId:id};if(types[filter])where.type={[Op.in]:types[filter]};
  const rows=await Ledger.findAndCountAll({where,transaction,order:[['id','DESC']],limit:30,offset:(p-1)*30,attributes:{exclude:['providerPaymentId','providerOrderId']}});
  const saved=await Payout.findOne({where:{driverId:id},order:[['id','DESC']],transaction});
- return {available_balance:w.availableBalance,pending_payout_balance:w.pendingPayoutBalance,total_earned:w.totalEarned,currency:'INR',today_earnings:await sum(day),week_earnings:await sum(week),month_earnings:await sum(month),saved_payout_method:mask(saved),transactions:rows.rows,total:rows.count,page:p};
+ const settings=await walletSettings(transaction);
+ return {min_payout_amount:settings.min_payout_amount,commission_bps:settings.commission_bps,available_balance:w.availableBalance,pending_payout_balance:w.pendingPayoutBalance,total_earned:w.totalEarned,currency:'INR',today_earnings:await sum(day),week_earnings:await sum(week),month_earnings:await sum(month),saved_payout_method:mask(saved),transactions:rows.rows,total:rows.count,page:p};
  });res.json(result);
 });
 export const deposit=wrap(async(req,res)=>{
@@ -61,7 +63,7 @@ export const verifyDeposit=wrap(async(req,res)=>{
 });
 export const withdraw=wrap(async(req,res)=>{
  requireEnabled();const id=req.user.id,n=amount(req.body.amount),ref=key(req.body.requestKey);
- const min=amount(process.env.DRIVER_MIN_PAYOUT||'100');if(n<min)fail(400,'Below minimum payout');
+
  const method=req.body.method;let details={};
  if(method==='UPI'){const upiId=text(req.body.upi_id,120);if(!/^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+$/.test(upiId))fail(400,'Invalid UPI ID');details={upiId};}
  else if(method==='BANK_TRANSFER'){const accountNumber=text(req.body.account_number,40),ifscCode=text(req.body.ifsc_code,11).toUpperCase();if(!/^\d{6,34}$/.test(accountNumber)||!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode))fail(400,'Invalid bank details');details={accountNumber,ifscCode,accountHolderName:text(req.body.account_holder_name,140)};}
@@ -69,6 +71,7 @@ export const withdraw=wrap(async(req,res)=>{
  const result=await tx(async transaction=>{
  const w=await lockWallet(id,transaction),existing=await Payout.findOne({where:{driverId:id,requestKey:ref},transaction});
  if(existing){if(paise(existing.amount)!==n||existing.method!==method)fail(409,'Request differs');return existing;}
+ const settings=await requireWalletSettings(transaction);if(n<amount(settings.min_payout_amount))fail(400,'Minimum payout is INR '+settings.min_payout_amount);
  await change(w,-n,n,0,transaction);
  const p=await Payout.create({driverId:id,amount:rupees(n),method,...details,status:'PENDING',requestKey:ref},{transaction});
  await Ledger.create({driverId:id,type:'WITHDRAWAL',direction:'DEBIT',amount:rupees(n),status:'PENDING',referenceId:String(p.id)},{transaction});return p;
