@@ -9,6 +9,11 @@ const quota=(limit,windowMs=60000)=>rateLimit({limit,windowMs,keyGenerator:req=>
 router.use(auth,(_req,res,next)=>{res.set('Cache-Control','private, no-store');next()});
 router.get('/admin/support',adminOnly('support.view'),c.staffSupport,c.listSupport);
 router.patch('/admin/support/:id',adminOnly('support.manage'),c.handleSupport);
+router.get('/driver/settings',role('DRIVER'),c.settings);
+router.get('/driver/vehicles',role('DRIVER'),c.driverVehicles);
+router.get('/driver/support',role('DRIVER'),c.driverTickets);
+router.post('/driver/support',role('DRIVER'),quota(8,900000),c.createDriverTicket);
+router.post('/driver/deactivate',role('DRIVER'),quota(3),c.deactivateDriver);
 router.use(role('CUSTOMER'));
 router.get('/settings',c.settings);
 router.get('/profile',c.getProfile);

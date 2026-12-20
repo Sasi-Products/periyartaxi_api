@@ -1,3 +1,4 @@
+import adminDriverWalletRoutes from './routes/adminDriverWalletRoutes.js';
 import {fileURLToPath} from 'node:url';
 import rateLimit from 'express-rate-limit';
 import accountRoutes from './routes/accountRoutes.js';
@@ -46,6 +47,7 @@ const trackingHeaders=(_req,res,next)=>{
 app.get('/track',trackingHeaders,(_req,res)=>res.sendFile(fileURLToPath(new URL('./public/trip-tracking.html',import.meta.url))));
 app.use('/tracking-assets',trackingHeaders,express.static(fileURLToPath(new URL('./public/',import.meta.url)),{index:false,redirect:false}));
 app.post('/public/trip-status',trackingHeaders,rateLimit({windowMs:60000,limit:45}),publicTrip);
+app.use('/api/admin',adminDriverWalletRoutes);
 app.use('/api/account', accountRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', usersRoutes);

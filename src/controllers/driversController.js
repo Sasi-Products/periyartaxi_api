@@ -402,14 +402,18 @@ export const adminAvailability = wrap(async (req,res) => {
   res.json({driverId:user.id,adminEnabled:profile.adminEnabled,available:profile.available});
 });
 export const availability = wrap(async (req, res) => {
-  const p = await DriverProfile.findOne({ where: { userId: req.user.id } });
+  await sequelize.transaction(async transaction => {
+  const user = await User.findByPk(req.user.id,{transaction,lock:transaction.LOCK.UPDATE});
+  if(!user?.active) fail(403,'Inactive driver');
+  const p = await DriverProfile.findOne({ where: { userId: req.user.id },transaction,lock:transaction.LOCK.UPDATE });
   if (!p || p.verification !== 'APPROVED') fail(403, 'Driver is not approved');
   const currentProfile=await DriverProfile.findOne({where:{userId:req.user.id}});
   if(!currentProfile?.adminEnabled) fail(403,'Driver disabled for duty by admin');
   const shift = await DriverShift.findOne({ where: { driverId: req.user.id, active: true }, order: [['id', 'DESC']] });
   if (!shift) fail(422, 'Clock in before marking available');
-  await p.update({ available: !!req.body.available });
+  await p.update({ available: !!req.body.available },{transaction});
   res.json({ available: p.available });
+  });
 });
 export const live = wrap(async (req, res) => {
   const branchId = req.user.role === 'ADMIN' ? req.user.branchId : req.query.branchId;

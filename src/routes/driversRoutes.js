@@ -1,3 +1,4 @@
+import driverDashboard from './driverDashboardRoutes.js';
 import express from 'express';
 import * as controller from '../controllers/driversController.js';
 import { auth, role, adminOnly } from '../middleware/auth.js';
@@ -7,6 +8,7 @@ import * as duty from '../controllers/adminDutyController.js';
 
 const router = express.Router();
 router.use(auth);
+router.use('/dashboard', driverDashboard);
 router.get('/:id/duty-control', role('SUPER_ADMIN'), duty.getDuty);
 router.patch('/:id/duty-control', role('SUPER_ADMIN'), duty.setDuty);
 router.put('/:id/duty-location', role('SUPER_ADMIN'), duty.setLocation);

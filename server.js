@@ -1,5 +1,6 @@
 import './src/config/env.js';
 import http from 'node:http';
+import { localDriverDebugActive } from './src/services/localDriverDebugOtp.js';
 import app from './src/index.js';
 import { sequelize } from './src/models/index.js';
 import { configure } from './src/services/socket.js';
@@ -20,9 +21,12 @@ async function startServer() {
 
   const port = Number(process.env.PORT || 8081);
 
-  server.listen(port, () => {
+  const onListening = () => {
     console.log(`Periyar Taxi API on port ${port}`);
-  });
+    if (localDriverDebugActive()) console.log('Driver local debug OTP enabled on 127.0.0.1 only');
+  };
+  if (localDriverDebugActive()) server.listen(port, '127.0.0.1', onListening);
+  else server.listen(port, onListening);
 
   startDispatchWorker();
 }

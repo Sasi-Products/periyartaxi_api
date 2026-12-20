@@ -1,0 +1,10 @@
+import express from 'express';
+import {auth,role} from '../middleware/auth.js';
+import {listPayouts,settle,adjust} from '../controllers/driverWalletController.js';
+const router=express.Router();
+router.use(auth,role('SUPER_ADMIN'),(_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+router.get('/driver-payouts',listPayouts);
+router.post('/driver-payouts/:id/approve',settle(true));
+router.post('/driver-payouts/:id/reject',settle(false));
+router.post('/drivers/:driverId/wallet/adjust',adjust);
+export default router;

@@ -24,7 +24,7 @@ function describe(value) {
 
 function tokens(user, id, refreshToken) {
   if (!Number.isInteger(user.tokenVersion)) invalid();
-  const token = jwt.sign({ sub:user.id, role:'CUSTOMER', ver:user.tokenVersion, sid:id, jti:crypto.randomUUID() },
+  const token = jwt.sign({ sub:user.id, role:user.role, ver:user.tokenVersion, sid:id, jti:crypto.randomUUID() },
     process.env.JWT_SECRET, { expiresIn:'15m', algorithm:'HS256' });
   return { token, refreshToken };
 }
@@ -44,7 +44,7 @@ export async function rotateSession(value, requestId) {
     const session = await CustomerSession.findByPk(id, {transaction, lock:transaction.LOCK.UPDATE});
     if (!session || session.revokedAt || session.expiresAt <= new Date()) return null;
     const user = await User.findByPk(session.userId, {transaction});
-    if (!user?.active || user.role !== 'CUSTOMER' || user.tokenVersion !== session.version) return null;
+    if (!user?.active || !['CUSTOMER','DRIVER'].includes(user.role) || (user.role === 'DRIVER' && user.mustChangePassword) || user.tokenVersion !== session.version) return null;
     const next = credential(id, generation + 1, mac(value + ':' + requestId));
     // A lost response can be retried using the same durably stored random request ID.
     if (session.generation === generation + 1 && session.tokenHash === digest(next)) return tokens(user,id,next);

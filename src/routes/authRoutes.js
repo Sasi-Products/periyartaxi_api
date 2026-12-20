@@ -1,3 +1,5 @@
+import { requestDriverOtp, verifyDriverOtp, issueDriverSupportOtp } from '../controllers/driverOtpController.js';
+import driverOtpRateLimit from 'express-rate-limit';
 import express from 'express';
 import { issueSupportLoginOtp } from '../services/supportLoginOtp.js';
 import * as c from "../controllers/authController.js";
@@ -13,4 +15,15 @@ r.post('/session/upgrade',auth,role('CUSTOMER'),c.upgradeLegacy);
 r.get('/sessions',auth,role('CUSTOMER'),c.sessions);
 r.delete('/sessions/:id',auth,role('CUSTOMER'),c.revokeDevice);
 r.post('/logout',auth,c.logoutDevice);
-r.get('/me',auth,c.me);r.patch('/me',auth,c.updateMe);r.post('/change-password',auth,c.password);r.post('/logout-all',auth,c.logoutAll);export default r;
+r.get('/me',auth,c.me);r.patch('/me',auth,c.updateMe);r.post('/change-password',auth,c.password);r.post('/logout-all',auth,c.logoutAll);
+r.post('/driver-otp/request',
+    driverOtpRateLimit({windowMs:900000,limit:5}),
+    requestDriverOtp);
+
+r.post('/driver-otp/verify',
+    driverOtpRateLimit({windowMs:900000,limit:15}),
+    verifyDriverOtp);
+
+r.post('/driver-support-otp/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:900000,limit:10}),issueDriverSupportOtp);
+export default r;
+

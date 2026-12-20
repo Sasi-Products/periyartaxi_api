@@ -233,3 +233,32 @@ export const publicTrip=wrap(async(req,res)=>{
   const estimate=ride.reportedAt?await cachedPickupEta({...ride,pickup}):null;
   res.json({status:ride.status,pickupEtaMinutes:Number.isFinite(estimate)?Math.max(1,Math.round(estimate)):null,vehicle:ride.reportedAt?{lat:Number(Number(ride.lat).toFixed(4)),lng:Number(Number(ride.lng).toFixed(4)),recordedAt:ride.reportedAt}:null});
 });
+
+import { SupportTicket, Assignment, Vehicle, DriverProfile, DriverShift, RideDriver } from "../models/index.js";
+export const driverTickets=wrap(async(req,res)=>res.json({items:await SupportTicket.findAll({where:{userId:req.user.id},order:[['id','DESC']],limit:100})}));
+export const createDriverTicket=wrap(async(req,res)=>{
+ const subject=text(req.body.subject,140), message=text(req.body.message,2000);
+ if(subject.length<3||message.length<5)fail(400,'Enter a subject and message');
+ res.status(201).json(await SupportTicket.create({userId:req.user.id,subject,message}));
+});
+export const driverVehicles=wrap(async(req,res)=>{
+ const assignments=await Assignment.findAll({where:{driverId:req.user.id,active:true,startsAt:{[Op.lte]:new Date()},endsAt:{[Op.gt]:new Date()}},attributes:['vehicleId']});
+ res.json({items:await Vehicle.findAll({where:{id:{[Op.in]:assignments.map(a=>a.vehicleId)}},attributes:['id','registration','brand','name','type','verification']})});
+});
+export const deactivateDriver=wrap(async(req,res)=>{
+ if(req.body.confirm!==true)fail(400,'Confirm account deactivation');
+ await tx(async t=>{
+ const user=await User.findByPk(req.user.id,{transaction:t,lock:t.LOCK.UPDATE});
+ const p=await DriverProfile.findOne({where:{userId:user.id},transaction:t,lock:t.LOCK.UPDATE});
+ if(!user.active||!p)fail(409,'Account unavailable');
+ if(p.available)fail(409,'Go offline before deactivating your account');
+ const links=await RideDriver.findAll({where:{driverId:user.id,status:'ASSIGNED'},transaction:t});
+ if(await Ride.count({where:{status:{[Op.notIn]:['COMPLETED','CANCELLED','NO_DRIVER']},[Op.or]:[{assignedDriverId:user.id},{id:{[Op.in]:links.map(x=>x.rideId)}}]},transaction:t}))fail(409,'Complete your active trip first');
+ await user.update({active:false,tokenVersion:user.tokenVersion+1},{transaction:t});
+ await p.update({available:false,adminEnabled:false},{transaction:t});
+ await DriverShift.update({active:false,endsAt:new Date()},{where:{driverId:user.id,active:true},transaction:t});
+ await Assignment.update({active:false},{where:{driverId:user.id,active:true},transaction:t});
+ await AuditLog.create({actorId:user.id,action:'DRIVER_SELF_DEACTIVATED',entity:'User',entityId:String(user.id),ip:req.ip},{transaction:t});
+ });
+ sessionEvents.emit('user',req.user.id);res.json({message:'Account deactivated; trip and financial history retained'});
+});

@@ -1,3 +1,4 @@
+import {creditTrip,enabled as driverWalletEnabled} from '../services/driverWallet.js';
 import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import { driverRentCatalog } from '../services/driverRentCatalog.js';
 import {paise} from "../services/paise.js";
@@ -383,7 +384,12 @@ export const driverPhoto = wrap(async (req, res) => {
   await sendDriverDocument(res, ride.assignedDriverId, photo);
 });
 
-export const offers =wrap(async(req,res)=>{res.json(await RideOffer.findAll({where:{driverId:req.user.id,status:'PENDING',expiresAt:{[Op.gt]:new Date()}},order:[['id','DESC']],limit:50}))});
+export const offers = wrap(async(req,res)=>{
+ const offers=await RideOffer.findAll({where:{driverId:req.user.id,status:'PENDING',expiresAt:{[Op.gt]:new Date()}},order:[['id','DESC']],limit:50});
+ const rows=await Ride.findAll({where:{id:{[Op.in]:offers.map(o=>o.rideId)}}});
+ const lookup=new Map(rows.map(r=>[r.id,r]));
+ res.json(offers.flatMap(o=>{const r=lookup.get(o.rideId);if(!r||!['OFFERED','ASSIGNED'].includes(r.status))return [];return [{...o.toJSON(),ride:{id:r.id,pickupAddress:r.pickupAddress,dropoffAddress:r.dropoffAddress,estimatedFare:r.estimatedFare,distanceKm:r.distanceKm,durationMinutes:r.durationMinutes}}]}));
+});
 export const offerResponse =wrap(async(req,res)=>{const result=await respond(positive(req.params.id),req.user.id,!!req.body.accept);res.json({accepted:result.accepted,ride:result.ride})});
 export const eligibleForAssignment = wrap(async(req,res)=>{
  const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip not found');branchGuard(req,ride.branchId);
@@ -470,7 +476,7 @@ export const start=wrap(async(req,res)=>{
 export const finish=wrap(async(req,res)=>{
   const ride=await Ride.findByPk(positive(req.params.id));await assertRead(req,ride);
   if(!await isAssigned(ride,req.user)&&!['ADMIN','SUPER_ADMIN'].includes(req.user.role))fail(403,'Only assigned driver/operator can end');
-  let verification;
+  let verification, result;
   await sequelize.transaction(async transaction=>{
     const locked=await Ride.findByPk(ride.id,{transaction,lock:transaction.LOCK.UPDATE});
     if(locked.status!=='IN_PROGRESS')fail(409,'Trip not in progress');
@@ -512,11 +518,15 @@ export const finish=wrap(async(req,res)=>{
     await locked.update({status:'COMPLETED',endedAt,metadata},{transaction});
     await RideWaitInterval.update({endedAt},{where:{rideId:locked.id,endedAt:null,status:'PENDING'},transaction});
     await RideEvent.create({rideId:locked.id,actorId:req.user.id,event:'TRIP_COMPLETED',payload:{verification,manualDistance:metadata.verifiedDistanceKm??null}},{transaction});
+    result=await recalculate(locked,transaction);
+    if(result.depotDistance?.status==='REQUIRES_RETURN_ROUTE_REVIEW') {
+      if(driverWalletEnabled())fail(409,'Resolve depot return route before wallet settlement');
+    }
+    await creditTrip(locked,transaction);
+    await RideDriver.update({status:'COMPLETED'},{where:{rideId:locked.id,status:'ASSIGNED'},transaction});
   });
   if(verification.method==='INVALID_OTP')fail(403,'Incorrect OTP');
   await ride.reload();
-  const result=await recalculate(ride);
-  await RideDriver.update({status:'COMPLETED'},{where:{rideId:ride.id,status:'ASSIGNED'}});
   await audit(req,'TRIP_FINISHED_'+verification.method,'Ride',ride.id,null,{finalFare:ride.finalFare,distanceSource:result.timing?.distanceSource,reason:verification.reason||null});
   emitRide(ride);
   await notifyRide(ride);

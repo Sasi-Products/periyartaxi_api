@@ -78,3 +78,13 @@ export const CustomerSession = sequelize.define('CustomerSession', {
   version:{type:DataTypes.INTEGER,allowNull:false}, generation:{type:DataTypes.INTEGER.UNSIGNED,allowNull:false},
   tokenHash:{type:DataTypes.CHAR(64),allowNull:false}, expiresAt:{type:DataTypes.DATE,allowNull:false}, revokedAt:DataTypes.DATE,
 }, {tableName:'customer_sessions',indexes:[{fields:['user_id','revoked_at']}]});
+
+import makeSupportTicket from './SupportTicket.js';
+export const SupportTicket = makeSupportTicket(sequelize);
+
+import makeDriverWallet from './DriverWallet.js';
+import makeDriverWalletTransaction from './DriverWalletTransaction.js';
+import makeDriverPayoutRequest from './DriverPayoutRequest.js';
+export const DriverWallet=makeDriverWallet(sequelize);
+export const DriverWalletTransaction=makeDriverWalletTransaction(sequelize);
+export const DriverPayoutRequest=makeDriverPayoutRequest(sequelize);
