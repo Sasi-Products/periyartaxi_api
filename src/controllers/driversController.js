@@ -1,3 +1,5 @@
+import {ManualDriverPosition} from '../models/ManualDriverPosition.js';
+import {confirmedPosition,currentGps} from '../services/manualDriverPosition.js';
 import {businessInput} from '../business/driverInput.js';
 import {inputLanguage,requireLanguage} from '../utils/i18n.js';
 import {notifyLocalized} from '../services/fcm.js';
@@ -438,9 +440,18 @@ export const availability = wrap(async (req, res) => {
 export const live = wrap(async (req, res) => {
   const branchId = req.user.role === 'ADMIN' ? req.user.branchId : req.query.branchId;
   const where = branchId ? { branchId: positive(branchId) } : {};
-  const rows = await DriverLocation.findAll({ where });
-  const active = new Set((await User.findAll({where:{role:'DRIVER',active:true},attributes:['id']})).map(u=>u.id));
-  res.json(rows.filter((x) => active.has(x.driverId) && Date.now() - new Date(x.reportedAt).getTime() < Number(process.env.LOCATION_STALE_SECONDS || 120) * 1000));
+  const [users,rows,manual,trips]=await Promise.all([
+    User.findAll({where:{...where,role:'DRIVER',active:true},attributes:['id','name','branchId']}),
+    DriverLocation.findAll({where}),ManualDriverPosition.findAll({where}),
+    Ride.findAll({where:{...where,status:{[Op.in]:['ASSIGNED','ARRIVING','IN_PROGRESS']}},attributes:['assignedDriverId']})
+  ]);
+  const gpsBy=new Map(rows.map(x=>[Number(x.driverId),x])),manualBy=new Map(manual.map(x=>[Number(x.driverId),x])),busy=new Set(trips.map(x=>Number(x.assignedDriverId)));
+  const now=Date.now(),ttl=Math.max(1,Math.min(Number(process.env.LOCATION_STALE_SECONDS)||120,process.env.NODE_ENV==='development'?86400:120));
+  res.set('Cache-Control','private, no-store');
+  res.json(users.flatMap(u=>{const id=Number(u.id),m=manualBy.get(id),gps=currentGps(gpsBy.get(id),u.branchId,now,ttl),pin=confirmedPosition(m,null,u.branchId,now);
+    const fix=(!busy.has(id)&&m&&Number(m.confirmedBy)===id)?pin:(gps||pin);
+    return fix?[{...fix,driverId:id,driverName:u.name,branchId:u.branchId,source:fix.source||'GPS'}]:[];
+  }));
 });
 
 const markFields=['punctuality','customerService','safety','vehicleCare','attendance'];

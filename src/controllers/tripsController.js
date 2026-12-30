@@ -15,7 +15,7 @@ import {priceRewards,commitRewards,cancelRewards,lockCustomer,enabled as rewards
 import { atomic as walletTransaction, reserveRide, releaseRide, resizeRideHold } from '../services/walletLedger.js';
 import _pkg_sequelize from "sequelize";
 import { RideWaitInterval } from "../models/index.js";
-import { verifyAndConsumeOtp, passengerMobile, validateAttestation } from "../services/rideVerification.js";
+import { verifyAndConsumeOtp, passengerMobile, validateAttestation, usesAppCode } from "../services/rideVerification.js";
 import { Ride, RideEvent, RideCharge, RideOffer, RideDriver, User, DriverShift, Payment, CustomerProfile, sequelize } from "../models/index.js";
 import { wrap, fail, positive, num, money } from "../utils/http.js";
 import { bookingKey, bookingPayload, bookingSchedule, digest, issueQuote, assertQuote, editableStatuses, openTariff } from "../services/bookingTerms.js";
@@ -378,6 +378,7 @@ export const one = wrap(async (req, res) => {
   ]);
   res.json({
     ...data, charges, events, payments, review,
+    ...(req.user.role==='CUSTOMER'?{appOtpAvailable:usesAppCode(ride,customer)}:{}),
     ...(req.user.role==='DRIVER'&&['ASSIGNED','ARRIVING','IN_PROGRESS'].includes(ride.status)&&await isAssigned(ride,req.user)?{passengerContact:driverPassengerContact(ride,customer)}:{}),
     customer: customer ? {id: customer.id, name: customer.name, mobile: customer.mobile} : null,
     driver: driver ? {name: driver.name, mobile: driver.mobile} : null,

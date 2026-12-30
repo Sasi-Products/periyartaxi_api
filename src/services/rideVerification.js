@@ -24,7 +24,7 @@ export {usesAppCode};
 export async function issueAppRideOtp(rideId,stage,requestedBy){
  return sequelize.transaction(async transaction=>{
   const ride=await Ride.findByPk(rideId,{transaction,lock:transaction.LOCK.UPDATE});
-  if(!ride||!usesAppCode(ride))fail(409,'Passenger SMS verification is required');
+  if(!ride||!usesAppCode(ride,ride.customerId?await User.findByPk(ride.customerId,{transaction}):null))fail(409,'Passenger SMS verification is required');
   if(!['START','END'].includes(stage)|| (stage==='START'&&!['ASSIGNED','ARRIVING'].includes(ride.status))||(stage==='END'&&ride.status!=='IN_PROGRESS'))fail(409,'Trip verification stage changed');
   let row=await RideOtp.findOne({where:{rideId,stage},transaction,lock:transaction.LOCK.UPDATE});
   const now=Date.now();

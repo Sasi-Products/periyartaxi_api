@@ -21,6 +21,7 @@ export function visibleEstimate(estimate){const {financialContext,financialEstim
 export async function collectObligation(snapshot,transaction){
  let o=await Obligation.findOne({where:{snapshotId:snapshot.id},transaction,lock:transaction.LOCK.UPDATE});if(!o||o.status!=='PENDING')return o;
  if(process.env.DRIVER_WALLET_ENABLED!=='true')return o;
+ if((typeof snapshot.context==='string'?JSON.parse(snapshot.context):snapshot.context)?.deferWalletUntilPayment){const ride=await db.models.Ride.findByPk(snapshot.rideId,{transaction});if(ride?.paymentStatus!=='PAID')return o;}
  const wallet=await lockWallet(o.driverId,transaction),ref='phase2-'+snapshot.id;
  const existing=await Ledger.findOne({where:{driverId:o.driverId,type:'DEDUCTION',referenceId:ref},transaction});
  if(existing){if(existing.status!=='COMPLETED'||minor(existing.amount)!==minor(o.amount))fail('Wallet posting conflict',409);await o.update({status:'SETTLED',ledgerId:existing.id,settledAt:new Date()},{transaction});return o;}
@@ -42,7 +43,7 @@ export async function finalFinance(ride,{tariffEstimate,waiting,extras,elapsedSe
   if(ride.paymentPreference==='WALLET')fail('Direct-paid driver trips cannot also debit a customer wallet');
   if(ride.paymentPreference==='RAZORPAY')fail('Direct-paid driver trips cannot also collect through the company gateway');
  }
- const snapshot=await Snapshot.create({rideId:ride.id,driverId:ride.assignedDriverId,ownerId:ride.attachedOwnerId,configVersionId:context.configVersionId,...snapshotColumns(result),calculation:result,context,approvedBy:actorId||null},{transaction});
+ const snapshot=await Snapshot.create({rideId:ride.id,driverId:ride.assignedDriverId,ownerId:ride.attachedOwnerId,configVersionId:context.configVersionId,...snapshotColumns(result),calculation:result,context:{...context,deferWalletUntilPayment:process.env.PHASE1_PAYMENTS_ENABLED==='true'&&!['WALLET','RAZORPAY'].includes(ride.paymentPreference)},approvedBy:actorId||null},{transaction});
  await AuditLog.create({actorId:actorId||null,action:'TRIP_FINANCIAL_SNAPSHOT_FINALISED',entity:'TripFinancialSnapshot',entityId:String(snapshot.id),after:{rideId:ride.id,calculation:result}},{transaction});
  if(result.paymentRecipient==='DRIVER'&&minor(result.driverWalletDeduction)>0n){await Obligation.create({snapshotId:snapshot.id,driverId:ride.assignedDriverId,amount:result.driverWalletDeduction},{transaction});await collectObligation(snapshot,transaction);}
  return snapshot;

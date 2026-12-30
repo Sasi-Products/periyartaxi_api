@@ -4,6 +4,7 @@ import {auth,adminOnly,branchGuard} from '../middleware/auth.js';
 import {wrap,positive,fail as httpFail} from '../utils/http.js';
 import {sequelize as db,Ride,TripFinancialSnapshot as Snapshot,TripWalletObligation as Obligation,TripFinancialAdjustment as Adjustment,AuditLog} from '../models/index.js';
 import {calculate,publicInvoice,minor,decimal,COMPONENTS} from './engine.js';
+import {collectLegacyCommission} from '../phase1/rideCommission.js';
 import {collectObligation} from './service.js';
 import {applicableVersion} from '../business/service.js';
 const r=express.Router();r.use(auth,(_q,res,next)=>{res.set('Cache-Control','private, no-store');next()});
@@ -25,7 +26,7 @@ r.get('/trips/:id',wrap(async(req,res)=>{
 }));
 r.post('/trips/:id/collect-wallet',wrap(async(req,res)=>{
  if(!['SUPER_ADMIN','DRIVER'].includes(req.user.role))httpFail(403,'Authorised driver or Super Admin required');
- const result=await db.transaction(async transaction=>{const ride=await access(req,req.params.id,transaction);const s=await Snapshot.findOne({where:{rideId:ride.id},transaction});if(!s)httpFail(409,'Financial snapshot not finalised');const changes=await Adjustment.count({where:{snapshotId:s.id},transaction});if(changes)httpFail(409,'Reconcile financial adjustments before collecting an original wallet obligation');return collectObligation(s,transaction);});res.json({obligation:result});
+ const result=await db.transaction(async transaction=>{const ride=await access(req,req.params.id,transaction);const s=await Snapshot.findOne({where:{rideId:ride.id},transaction});if(!s){if(!await db.models.UpiPaymentAttempt.count({where:{rideId:ride.id,status:'VERIFIED_PAID'},transaction}))httpFail(409,'Verified UPI payment required');return collectLegacyCommission(ride,transaction);}const changes=await Adjustment.count({where:{snapshotId:s.id},transaction});if(changes)httpFail(409,'Reconcile financial adjustments before collecting an original wallet obligation');return collectObligation(s,transaction);});res.json({obligation:result});
 }));
 r.post('/trips/:id/confirm-inclusive-total',superOnly,wrap(async(req,res)=>{
  const amount=decimal(minor(req.body.amount));const reason=String(req.body.reason||'').trim();if(reason.length<5||reason.length>1000)httpFail(400,'Approval reason required');

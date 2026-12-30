@@ -33,7 +33,8 @@ r.get('/:id/booked-route',role('ADMIN','DRIVER','CUSTOMER'),(req,res,next)=>req.
 r.get('/:id/eligible-drivers',adminOnly('trips.dispatch'),c.eligibleForAssignment);
 r.get('/:id/driver-photo',role('CUSTOMER'),c.driverPhoto);
 r.get('/:id/timing',role('CUSTOMER','ADMIN','DRIVER'),ev.timing);
-r.post('/:id/otp/request',startLimit,role('CUSTOMER','ADMIN','DRIVER'),ev.requestOtp);
+const otpReadLimit=rateLimit({windowMs:60000,limit:8,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-7',legacyHeaders:false});
+r.post('/:id/otp/request',role('CUSTOMER','ADMIN','DRIVER'),(req,res,next)=>req.user.role==='CUSTOMER'&&req.body.appOnly===true?otpReadLimit(req,res,next):startLimit(req,res,next),ev.requestOtp);
 r.post('/:id/gps',role('DRIVER'),ev.gps);
 r.post('/:id/wait/start',role('DRIVER','ADMIN'),ev.beginWait);
 r.post('/:id/wait/end',role('DRIVER','ADMIN'),ev.endWait);

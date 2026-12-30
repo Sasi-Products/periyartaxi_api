@@ -41,11 +41,12 @@ export const requestOtp = wrap(async(req,res) => {
   const ride=await Ride.findByPk(positive(req.params.id));await evidenceAccess(req,ride);
   if(req.user.role==='ADMIN'&&!hasPermission(req.user,'trips.override'))fail(403,'Missing trip verification permission');
   const stage=String(req.body.stage || '').toUpperCase();
-  if(usesAppCode(ride)){
+  if(usesAppCode(ride,ride.customerId?await User.findByPk(ride.customerId):null)){
     const {otp,...receipt}=await issueAppRideOtp(ride.id,stage,req.user.id);
     res.set('Cache-Control','private, no-store');
     return res.json({...receipt,message:'Code available in customer app',...(req.user.role==='CUSTOMER'&&Number(ride.customerId)===Number(req.user.id)?{otp}:{})});
   }
+  if(req.body.appOnly===true)fail(409,'Passenger verification is handled by SMS or in person');
   const result=await issueRideOtp(ride,stage,req.user.id);
   await RideEvent.create({rideId:ride.id,actorId:req.user.id,event:`${stage}_OTP_REQUESTED`,message:`OTP sent to ${result.destinationHint}`});
   res.json({message:'Verification code sent to passenger',...result});
@@ -116,11 +117,13 @@ export const verifyDistance = wrap(async(req,res) => {
   let verifiedDistanceKm;
   let readings={};
   if(req.body.odometerStartKm!==undefined || req.body.odometerEndKm!==undefined){
+    if([req.body.odometerStartKm,req.body.odometerEndKm].some(v=>v==null||String(v).trim()===''))fail(400,'Both odometer readings are required');
     const begin=Number(req.body.odometerStartKm), end=Number(req.body.odometerEndKm);
     if(!Number.isFinite(begin)||!Number.isFinite(end)||begin<0||end<begin||end-begin>5000)fail(400,'Invalid odometer readings');
     verifiedDistanceKm=end-begin;
     readings={odometerStartKm:begin,odometerEndKm:end};
   } else {
+    if(req.body.distanceKm==null||String(req.body.distanceKm).trim()==='')fail(400,'Verified distance is required');
     verifiedDistanceKm=Number(req.body.distanceKm);
     if(!Number.isFinite(verifiedDistanceKm)||verifiedDistanceKm<0||verifiedDistanceKm>5000)fail(400,'Invalid manually verified kilometres');
   }

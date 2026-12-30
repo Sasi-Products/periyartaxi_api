@@ -1,3 +1,4 @@
+import {bookedLocalDistance} from './bookedLocalDistance.js';
 import { RideGpsSample, RideWaitInterval } from '../models/index.js';
 import { summarizeSamples, calculateWaits } from './tripTimingMath.js';
 export { haversineKm, summarizeSamples, calculateWaits } from './tripTimingMath.js';
@@ -29,6 +30,8 @@ export function resolveDistance(ride, timing, metadata = {}) {
   if (Number.isFinite(Number(manual)) && manual !== null && manual !== undefined && Number(manual) >= 0 && metadata.distanceApprovedBy) {
     return { distanceKm: Number(manual), distanceSource: 'OPERATOR_ODOMETER', provisional: false };
   }
+  const booked=bookedLocalDistance(ride,metadata);
+  if(booked)return booked;
   if (metadata.settlementMode==='CUSTOMER_ROUTE')
     return {distanceKm:Number(ride.distanceKm||0),distanceSource:'ROUTE_ESTIMATE',provisional:true};
   // Do not publish an incomplete GPS trail as precise distance.

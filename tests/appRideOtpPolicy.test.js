@@ -15,4 +15,9 @@ test('guest and no-phone rides retain their verification policy',()=>{
  assert.equal(usesAppCode({...ride,metadata:{bookedForOthers:true}}),false);
  assert.equal(usesAppCode({...ride,metadata:{passengerNoPhone:true}}),false);
  assert.equal(usesAppCode({...ride,bookingSource:'ADMIN_CRM'}),false);
+ const crm={...ride,bookingSource:'ADMIN_CRM',guestMobile:'9876543210'};
+ assert.equal(usesAppCode(crm,{id:1,mobile:'+919876543210'}),true);
+ assert.equal(usesAppCode(crm,{id:1,mobile:'9876500000'}),false);
+ assert.equal(usesAppCode(crm,{id:2,mobile:'9876543210'}),false);
+ assert.equal(usesAppCode({...crm,metadata:{bookedForOthers:true}},{id:1,mobile:'9876543210'}),false);
 });

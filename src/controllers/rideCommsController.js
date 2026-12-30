@@ -5,7 +5,7 @@ import { notify } from '../services/fcm.js';
 import { emitUser } from '../services/socket.js';
 import { positive, wrap, fail } from '../utils/http.js';
 import { validPoint } from '../utils/geo.js';
-import { aggregateTaxiAreas } from '../services/nearbyTaxiAreas.js';
+import { aggregateTaxiAreas,nearestTaxiPreview } from '../services/nearbyTaxiAreas.js';
 import { getRoute } from '../services/googleMaps.js';
 
 const live = new Set(['ASSIGNED','ARRIVING','IN_PROGRESS']);
@@ -26,14 +26,17 @@ export const nearby = wrap(async(req,res)=>{
   if (!branch?.active) fail(404,'Branch unavailable');
   const point = {lat:Number(req.query.lat),lng:Number(req.query.lng)};
   if (!req.query.lat || !req.query.lng || !validPoint(point)) fail(400,'Pickup coordinates required');
-  // Aggregate over a fixed area so small changes to the query cannot refine a location.
-  const pickup={lat:Math.round(point.lat*20)/20,lng:Math.round(point.lng*20)/20};
+  const pickup=point;
   const category = String(req.query.vehicleType || 'SEDAN');
   if (!/^[A-Z_]{2,32}$/.test(category)) fail(400,'Invalid vehicle category');
   const previews=process.env.NEARBY_TAXI_MARKERS_ENABLED==='true';
   const drivers = await eligibleDrivers({branchId:branch.id,pickup,service:'LOCAL',vehicleType:category,id:0},undefined,{previewPositions:previews||category==='ALL'});
   res.set('Cache-Control','private, no-store');
-  res.json({availability:drivers.length===0?'NONE':drivers.length<4?'LIMITED':'AVAILABLE',...(previews?{markers:aggregateTaxiAreas(drivers)}:{})});
+  // Nearest taxi is selected using the dispatch engine; publish only anonymous grid centres.
+  const closest=previews?nearestTaxiPreview(drivers,point):null;
+  const markers=previews?aggregateTaxiAreas(drivers):[];
+  if(closest&&!markers.some(p=>p.lat===closest.point.lat&&p.lng===closest.point.lng))markers.unshift(closest.point);
+  res.json({availability:drivers.length===0?'NONE':drivers.length<4?'LIMITED':'AVAILABLE',markers,nearest:closest});
 });
 
 // Read-only road geometry for legacy active bookings lacking the saved Google route.

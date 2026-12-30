@@ -12,10 +12,12 @@ export function uri({recipient,recipientName,amount,id,reference}){if(minor(amou
 export function imageType(b){if(b?.length>=8&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return 'image/png';if(b?.length>=3&&b[0]===255&&b[1]===216&&b[2]===255)return 'image/jpeg';reject('Only PNG and JPEG screenshots are supported',400);}
 export function inspectEvidence({text='',submittedUtr,expectedAmount,recipient}){
  if(typeof text!=='string'||text.length>30000)reject('OCR text exceeds permitted length',400);
- const reference=utr(submittedUtr),vp=vpa(recipient);
+ const candidates=[...text.matchAll(/(?:UPI\s*(?:transaction\s*)?(?:ID|reference|ref(?:erence)?\s*(?:no|number)?)|UTR|RRN|transaction\s*(?:ID|reference))\s*[:#-]?\s*([A-Z]{4}[0-9]{12,18}|[0-9]{12})(?![0-9])/gi)].map(m=>m[1].toUpperCase());
+ const unique=[...new Set(candidates)];
+ const reference=String(submittedUtr||'').trim()?utr(submittedUtr):unique.length===1?utr(unique[0]):null,vp=vpa(recipient);
  const amounts=[...text.matchAll(/(?:₹|INR|Rs\.?)[\s:]*([0-9][0-9,]*(?:\.\d{1,2})?)/gi)].map(m=>m[1].replaceAll(',','')).filter(n=>/^\d{1,10}(\.\d{1,2})?$/.test(n));
  const found=[...text.toLowerCase().matchAll(/[a-z0-9._-]+@[a-z0-9.-]+/g)].map(m=>m[0]);
  const amountMatches=amounts.length===1&&minor(amounts[0])===minor(expectedAmount);
- const recipientMatches=found.includes(vp),utrMatches=text.replace(/[\s-]/g,'').toUpperCase().includes(reference);
+ const recipientMatches=found.includes(vp),utrMatches=reference!==null&&text.replace(/[\s-]/g,'').toUpperCase().includes(reference);
  return {reference,ocrAmount:amounts.length===1?decimal(minor(amounts[0])):null,amountMatches,recipientMatches,utrMatches,passed:amountMatches&&recipientMatches&&utrMatches,trust:'UNTRUSTED_CLIENT_OCR'};
 }

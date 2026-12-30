@@ -7,16 +7,17 @@ import { wrap, fail } from '../utils/http.js';
 
 const challenges = new Map();
 const roles = ['CUSTOMER','DRIVER','ADMIN','SUPER_ADMIN'];
-const local = () => process.env.NODE_ENV === 'development' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_NAME === 'periyar_taxi_updated';
+export const localCommonOtpEnabled = () => process.env.CUSTOMER_OTP_DELIVERY === 'local_console' && process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV === 'development' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_NAME === 'periyar_taxi_updated';
 export const useLocalOtp = handler => (req,res,next) => {
- if (!local()) return next();
- if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return next(Object.assign(new Error('Local OTP requires a loopback connection'),{status:403}));
+ if (!localCommonOtpEnabled()) return next();
+ if (![req.socket.remoteAddress,req.socket.localAddress].every(address=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address))) return next(Object.assign(new Error('Local OTP requires a loopback connection'),{status:403}));
  return handler(req,res,next);
 };
 function identity(req, fallback) {
  const role = String(req.body.role || fallback).toUpperCase();
- if (!roles.includes(role) || (fallback === 'DRIVER' && role !== 'DRIVER')) fail(400,'Invalid role');
+ if (!roles.includes(role) || role !== fallback) fail(400,'Invalid role');
  const username = String(req.body.username || '').trim();
+ if (fallback === 'CUSTOMER' && username) fail(400,'Use mobile number');
  if (username) {
   if (username.length > 80) fail(400,'Invalid username');
   return {role,username,key:role+':username:'+username.toLowerCase()};
@@ -29,7 +30,11 @@ async function account(i,transaction) {
  const where = i.username ? {username:i.username} : {mobile:{[Op.in]:[i.mobile,'+91'+i.mobile,'91'+i.mobile]}};
  const rows=await User.findAll({where,limit:2,transaction});
  if(rows.length>1) fail(409,'Duplicate account identity');
- const u=rows[0];
+ let u=rows[0];
+ if (!u && i.role==='CUSTOMER' && i.mobile) {
+  u=await User.findOne({where:{unverifiedMobile:i.mobile},transaction});
+  if(u && u.mobile) fail(409,'Registration identity conflict');
+ }
  if(u && (!u.active || u.role!==i.role)) fail(403,'Account cannot use this login');
  if(!u && (i.role!=='CUSTOMER'||!i.mobile)) fail(404,'Account not found');
  return u;
@@ -45,6 +50,7 @@ export const requestLocalOtp = fallback => wrap(async(req,res)=>{
  const ttl=Number.isFinite(minutes)&&minutes>=1&&minutes<=15?Math.floor(minutes*60):300;
  const code=String(crypto.randomInt(100000,1000000)), salt=crypto.randomBytes(32);
  challenges.set(i.key,{hash:digest(code,salt),salt,issued:now,expires:now+ttl*1000,attempts:0,userId:u?.id??null});
+ console.log('[LOCAL TEST OTP]',i.role,i.mobile||i.username,code);
  res.set('Cache-Control','no-store');
  res.json({message:'Local OTP generated',otp:code,devOtp:code,developmentOtp:code,expiresInSeconds:ttl});
 });

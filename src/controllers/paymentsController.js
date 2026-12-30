@@ -4,6 +4,7 @@ import crypto from "crypto";
 import Razorpay from "razorpay";
 import { Ride, Payment, User, UpiPaymentAttempt, sequelize } from "../models/index.js";
 import { wrap, fail, positive } from "../utils/http.js";
+import {collectObligation} from '../finance/service.js';
 import { recalculate } from "../services/rideFinance.js";
 import { branchGuard } from "../middleware/auth.js";
 import { paise, rupees } from '../services/paise.js';
@@ -52,6 +53,7 @@ export const cash=wrap(async(req,res)=>{
    const result=await Payment.create({rideId:ride.id,customerId:ride.customerId,collectedBy:req.user.id,
      amount:rupees(amount),cashRequestKey,method:'CASH',status:'SUCCESS',notes:req.body.notes||null},{transaction});
    await ride.update({paymentStatus:amount===due?'PAID':'PARTIAL'},{transaction});
+   if(ride.paymentStatus==='PAID'&&ride.phase2SnapshotId){const snapshot=await sequelize.models.TripFinancialSnapshot.findByPk(ride.phase2SnapshotId,{transaction});if(snapshot)await collectObligation(snapshot,transaction);}
    await syncRideRewards(ride,Number(ride.finalFare),transaction);
    return {payment:result,replayed:false};
  });

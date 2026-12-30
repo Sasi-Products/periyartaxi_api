@@ -1,0 +1,16 @@
+# Deployment – trip OTP, live locations and QR collection
+This merge patch is based on the 20261230-132100 backend archive; it does not replace the database, .env, uploads, secrets or unaffected files.
+Required existing schema: use sql/verify_ride_otp_tracking_upi.sql. The latest previously supplied database dump contains the core ride OTP, manual-position, UPI-attempt and wallet-obligation tables. No new DDL required by this patch. If missing, inspect the original migration journals; use the existing canonical migration only after a backed-up preflight, never re-run DDL blindly.
+Enable in the existing .env:
+PHASE1_PAYMENTS_ENABLED=true
+DRIVER_WALLET_ENABLED=true
+NEARBY_TAXI_MARKERS_ENABLED=true
+LOCATION_STALE_SECONDS=120
+PHASE1_QR_EXPIRY_MINUTES=10
+Retain existing financial engine settings; do not enable PHASE2_FINANCE_ENABLED blindly (requires approved finance and fare policy).
+In CRM Financial Control, configure independently verified company and per-driver UPI destinations; classify drivers correctly (COMPANY, ATTACHED, ACTING); configure/freeze approved commission rates. A QR encodes the backend-selected outstanding amount and verified recipient, not the driver-entered amount.
+OTP: customer-owned self bookings receive START at assigned/arriving and END at in-progress, auto refreshed by app. CRM self bookings require matching customer phone; guests/no-phone use existing SMS/attestation. Drivers never get the code in their response.
+Before assignment, the customer sees an anonymous existing ~2 km grid centre for closest eligible taxi, not exact GPS. Distance is approximate straight line to the displayed area; after assignment, existing exact authorized live-trip tracking continues. CRM uses fresh reported locations, including confirmed manual locations, at ten-second poll cadence without re-rendering the entire page.
+UPI: driver opens completed trip, QR generated automatically if eligible. A screenshot+UTR is evidence, not bank confirmation. Super Admin verifies actual receipt and records reference. Company driver pays company UPI; direct external driver pays personal UPI. Existing Phase 2 approved snapshot obligations defer until full payment for new QR-eligible rides; existing previously posted deductions remain. Legacy direct-paid rides without Phase 2 use frozen attached or acting rate on final fare, pending review if absent. The old policy must be confirmed as appropriate for non-Phase-2 trips. Insufficient balance stays pending; top up and use Payment Review > Check / collect pending commission. No negative balance is created.
+Unresolved provisional distance/fare or depot route, missing recipient or commission configuration, multiple-driver special allocation, and competing wallet/Razorpay payment paths are not bypassed. Office must resolve review first. QR expiry does not cancel a bank transfer; verify any late credit before generating a replacement.
+Validation: all changed backend JS passed node --check; 41 focused pure tests passed. Full Sequelize/MariaDB, Android Gradle, iOS Xcode and React build/runtime tests were not run because required dependencies/toolchains and configured account are not present. Test in staging before production.
