@@ -1,0 +1,49 @@
+-- Run in the existing Periyar Taxi database. No existing table is modified.
+CREATE TABLE IF NOT EXISTS crm_companies (
+ id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, branch_id INT UNSIGNED NOT NULL,
+ name VARCHAR(180) NOT NULL, gstin VARCHAR(15) NULL, registration_no VARCHAR(100) NULL,
+ billing_address VARCHAR(500) NOT NULL, contact_name VARCHAR(140) NOT NULL, contact_mobile VARCHAR(30) NOT NULL,
+ credit_limit DECIMAL(14,2) NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1,
+ created_by INT UNSIGNED NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ INDEX (branch_id,name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS crm_company_employees (
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, company_id INT UNSIGNED NOT NULL,
+ customer_id INT UNSIGNED NOT NULL, department VARCHAR(120) NOT NULL, cost_centre VARCHAR(120) NOT NULL,
+ UNIQUE KEY employee_company (company_id,customer_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS crm_fare_agreements (
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, company_id INT UNSIGNED NOT NULL,
+ service VARCHAR(60) NOT NULL, effective_from DATE NOT NULL, effective_to DATE NOT NULL,
+ terms VARCHAR(2000) NOT NULL, created_by INT UNSIGNED NOT NULL,
+ INDEX (company_id,effective_from)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS crm_company_trips (
+ ride_id INT UNSIGNED PRIMARY KEY, company_id INT UNSIGNED NOT NULL, employee_id INT UNSIGNED NOT NULL,
+ department VARCHAR(120) NOT NULL, cost_centre VARCHAR(120) NOT NULL,
+ linked_by INT UNSIGNED NOT NULL, linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ INDEX (company_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS crm_invoices (
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, company_id INT UNSIGNED NOT NULL, branch_id INT UNSIGNED NOT NULL,
+ period CHAR(7) NOT NULL, total DECIMAL(14,2) NOT NULL, company_name VARCHAR(180) NOT NULL,
+ gstin VARCHAR(15) NULL, billing_address VARCHAR(500) NOT NULL,
+ created_by INT UNSIGNED NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE KEY company_period (company_id,period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS crm_invoice_lines (
+ invoice_id INT UNSIGNED NOT NULL, ride_id INT UNSIGNED PRIMARY KEY,
+ amount DECIMAL(14,2) NOT NULL, employee_name VARCHAR(140) NOT NULL,
+ department VARCHAR(120) NOT NULL, cost_centre VARCHAR(120) NOT NULL,
+ INDEX (invoice_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS crm_operations (
+ id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, branch_id INT UNSIGNED NOT NULL,
+ kind VARCHAR(32) NOT NULL, vehicle_id INT UNSIGNED NULL, driver_id INT UNSIGNED NULL,
+ occurred_on DATE NOT NULL, end_on DATE NULL, quantity DECIMAL(12,3) NULL, odometer DECIMAL(12,2) NULL,
+ amount DECIMAL(14,2) NOT NULL DEFAULT 0, description VARCHAR(1000) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'PENDING', created_by INT UNSIGNED NOT NULL,
+ reviewed_by INT UNSIGNED NULL, reviewed_at DATETIME NULL, review_note VARCHAR(500) NULL,
+ expense_id INT UNSIGNED NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ INDEX (branch_id,kind,occurred_on), INDEX (vehicle_id), INDEX (driver_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

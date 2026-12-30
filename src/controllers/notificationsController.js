@@ -31,7 +31,7 @@ export const registerDevice=wrap(async(req,res)=>{
   await sequelize.transaction(async t=>{
     await FcmDevice.upsert({token,platform,userId:req.user.id},{transaction:t});
     if(req.sessionId){
-      await sequelize.query('DELETE FROM customer_push_sessions WHERE session_id=:session AND token<>:token',
+      await sequelize.query('DELETE FROM customer_push_sessions WHERE session_id=:session AND token<> :token',
         {replacements:{session:req.sessionId,token},transaction:t});
       await sequelize.query(`INSERT INTO customer_push_sessions (token,session_id) VALUES (:token,:session)
         ON DUPLICATE KEY UPDATE session_id=VALUES(session_id)`,{replacements:{session:req.sessionId,token},transaction:t});

@@ -1,3 +1,4 @@
+import corporateRoutes from './corporate/routes.js';
 import phase2OperationsRoutes from './phase2/operationsRoutes.js';
 import phase1WorkRoutes from './phase1/workRoutes.js';
 import phase1PaymentRoutes from './phase1/paymentRoutes.js';
@@ -79,6 +80,7 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/expenses', expensesRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/corporate', corporateRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/places', placesRoutes);
 app.use('/api/reviews', reviewsRoutes);

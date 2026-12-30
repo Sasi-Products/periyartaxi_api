@@ -20,6 +20,20 @@ const page=req=>Math.max(1,Math.min(100000,Number.parseInt(req.query.page)||1));
 const limited=rateLimit({windowMs:60000,limit:20,standardHeaders:'draft-7',legacyHeaders:false});
 async function owned(req,id,transaction){const a=await Attempt.findByPk(id,{transaction});if(!a)reject('Payment not found',404);await access(req,a.rideId,transaction);return transaction?Attempt.findByPk(id,{transaction,lock:transaction.LOCK.UPDATE}):a;}
 r.get('/capabilities',wrap(async(_req,res)=>res.json({paymentsEnabled:process.env.PHASE1_PAYMENTS_ENABLED==='true',bankFeedEnabled:false,ocrTrust:'UNTRUSTED_EVIDENCE',verification:'INDEPENDENT_MANUAL_RECONCILIATION',currency:'INR'})));
+// Administrative record directory; no internal identifiers need to be entered.
+r.get('/directory',superOnly,wrap(async(req,res)=>{
+ const q=String(req.query.q||'').trim().slice(0,140), p=page(req);
+ const status=String(req.query.paymentStatus||'');
+ const where={};if(['PAID','PARTIAL','UNPAID'].includes(status))where.paymentStatus=status;
+ if(q){const people=await User.findAll({where:{[Op.or]:[{name:{[Op.substring]:q}},{mobile:{[Op.substring]:q}}]},attributes:['id'],limit:500});const ids=people.map(u=>u.id);const id=/^(?:PT-)?0*(\d+)$/i.exec(q);where[Op.or]=[{guestName:{[Op.substring]:q}},{guestMobile:{[Op.substring]:q}},{pickupAddress:{[Op.substring]:q}},{dropoffAddress:{[Op.substring]:q}},{customerId:{[Op.in]:ids}},{assignedDriverId:{[Op.in]:ids}},...(id?[{id:Number(id[1])}]:[])];}
+ const result=await Ride.findAndCountAll({where,attributes:['id','customerId','guestName','guestMobile','assignedDriverId','pickupAddress','dropoffAddress','status','paymentStatus','estimatedFare','finalFare','scheduledAt','createdAt'],order:[['id','DESC']],limit:25,offset:(p-1)*25});
+ const ids=[...new Set(result.rows.flatMap(x=>[x.customerId,x.assignedDriverId]).filter(Boolean))];
+ const people=await User.findAll({where:{id:{[Op.in]:ids}},attributes:['id','name','mobile']});const byId=new Map(people.map(u=>[u.id,u]));
+ const profiles=await DriverProfile.findAll({where:{businessModel:{[Op.in]:['COMPANY','ATTACHED','ACTING']}},attributes:['userId','businessModel']});
+ const users=await User.findAll({where:{id:{[Op.in]:profiles.map(x=>x.userId)},role:'DRIVER'},attributes:['id','name','mobile','active'],order:[['name','ASC']]});const models=new Map(profiles.map(x=>[x.userId,x.businessModel]));
+ const attempts=await Attempt.findAll({where:{rideId:{[Op.in]:result.rows.map(x=>x.id)}},attributes:['id','rideId','status'],order:[['createdAt','DESC']]});const latest=new Map();for(const a of attempts)if(!latest.has(a.rideId))latest.set(a.rideId,a.status);
+ res.json({total:result.count,page:p,items:result.rows.map(x=>({...x.toJSON(),customerName:x.guestName||byId.get(x.customerId)?.name,customerMobile:x.guestMobile||byId.get(x.customerId)?.mobile,driverName:byId.get(x.assignedDriverId)?.name,attemptStatus:latest.get(x.id)||null})),drivers:users.map(u=>({...u.toJSON(),businessModel:models.get(u.id)})),summary:{unpaid:await Ride.count({where:{status:'COMPLETED',paymentStatus:'UNPAID'}}),partial:await Ride.count({where:{status:'COMPLETED',paymentStatus:'PARTIAL'}}),paid:await Ride.count({where:{status:'COMPLETED',paymentStatus:'PAID'}}),exceptions:await Exception.count({where:{status:{[Op.ne]:'RESOLVED'}}})}});
+}));
 r.get('/destinations',superOnly,wrap(async(req,res)=>res.json(await Upi.findAll({order:[['createdAt','DESC']],limit:100,offset:(page(req)-1)*100}))));
 r.post('/destinations',superOnly,wrap(async(req,res)=>{
  const driverId=req.body.driverId==null?null:positive(req.body.driverId);const recipient=vpa(req.body.recipient),recipientName=String(req.body.recipientName||'').trim(),evidenceReference=String(req.body.evidenceReference||'').trim();if(recipientName.length<2||recipientName.length>140||evidenceReference.length<5||evidenceReference.length>500)reject('Recipient name and independent verification reference required');

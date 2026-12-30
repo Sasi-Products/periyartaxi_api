@@ -23,7 +23,7 @@ r.get('/payments',wrap(async(req,res)=>{
 }));
 r.get('/collections',wrap(async(req,res)=>{
  const f=queueFilters(req.query),clauses=["status='SUCCESS'"],replacements={};
- if(f.from){clauses.push('created_at>=:from');replacements.from=f.from;}if(f.to){clauses.push('created_at<:to');replacements.to=f.to;}
+ if(f.from){clauses.push('created_at>= :from');replacements.from=f.from;}if(f.to){clauses.push('created_at< :to');replacements.to=f.to;}
  const groups=await db.query(`SELECT method,collected_by AS collectedBy,(reconciled_at IS NOT NULL) AS reconciled,CAST(SUM(amount) AS CHAR) AS gross,CAST(SUM(refunded_paise) AS CHAR) AS refundedPaise,COUNT(*) AS records FROM payments WHERE ${clauses.join(' AND ')} GROUP BY method,collected_by,(reconciled_at IS NOT NULL)`,{replacements,type:QueryTypes.SELECT});
  res.json({totals:paymentTotals(groups),groups,scope:'Successful payment ledger only; bank collections require reconciled_at. These values are collections, not revenue or GST liability.',from:f.from,to:f.to});
 }));

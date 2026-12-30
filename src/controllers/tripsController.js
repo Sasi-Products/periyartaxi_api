@@ -326,7 +326,16 @@ export const list =wrap(async(req,res)=>{let where={};const u=req.user;if(u.role
  }
  if(req.query.branchId&&u.role==='SUPER_ADMIN')where.branchId=positive(req.query.branchId);
  const order=[[_pkg_sequelize.literal("CASE WHEN status IN ('ASSIGNED','ARRIVING','IN_PROGRESS') THEN 0 ELSE 1 END"),'ASC'],['updatedAt','DESC'],['id','DESC']];
- let rows=await Ride.findAll({where,order,limit:300});res.set('Cache-Control','private, no-store');res.json(rows.map(serializeRide))});
+ const rows=await Ride.findAll({where,order,limit:300});res.set('Cache-Control','private, no-store');
+ if(!['ADMIN','SUPER_ADMIN'].includes(u.role))return res.json(rows.map(serializeRide));
+ const userIds=[...new Set(rows.flatMap(r=>[r.customerId,r.assignedDriverId]).filter(Boolean))];
+ const vehicleIds=[...new Set(rows.map(r=>r.vehicleId).filter(Boolean))];
+ const [people,vehicles]=await Promise.all([
+  userIds.length?User.findAll({where:{id:{[Op.in]:userIds}},attributes:['id','name','mobile'],raw:true}):[],
+  vehicleIds.length?Vehicle.findAll({where:{id:{[Op.in]:vehicleIds}},attributes:['id','registration','brand','name'],raw:true}):[]
+ ]);
+ const peopleById=new Map(people.map(x=>[String(x.id),x]));const vehiclesById=new Map(vehicles.map(x=>[String(x.id),x]));
+ res.json(rows.map(r=>{const customer=peopleById.get(String(r.customerId))||null;return {...serializeRide(r),customer,driver:peopleById.get(String(r.assignedDriverId))||null,vehicle:vehiclesById.get(String(r.vehicleId))||null,passengerContact:driverPassengerContact(r,customer)}}))});
 export function driverPassengerContact(ride, customer) {
   let meta = ride.metadata || {};
   if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = {}; } }

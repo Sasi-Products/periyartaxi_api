@@ -10,7 +10,7 @@ const auth=wrap(async(req,res,next)=>{
  const u=await verifyAccess(payload);
  req.sessionId=payload.sid;
  if(u.mustChangePassword && !['/api/auth/me', '/api/auth/change-password', '/api/auth/logout-all'].includes(req.originalUrl.split('?')[0]))fail(403,'Change your temporary password before continuing');
- req.user=u;next();
+ req.user=u;if(hasPermission(u,'management.readonly')&&u.role==='ADMIN'&&!['GET','HEAD','OPTIONS'].includes(req.method)&&!/^\/api\/auth\/(logout|logout-all|change-password)$/.test(req.path)&&!/^\/api\/auth\/(logout|logout-all|change-password)$/.test(req.originalUrl.split('?')[0]))fail(403,'Read-only management access');next();
 });
 const role=(...allowed)=>(req,res,next)=>{if((req.user?.role!=='SUPER_ADMIN'||allowed.every(r=>['DRIVER','CUSTOMER'].includes(r)))&&!allowed.includes(req.user?.role))return next(Object.assign(new Error('Forbidden'),{status:403}));next()};
 const hasPermission=(user,p)=>user?.role==='SUPER_ADMIN'||(user?.role==='ADMIN'&&(()=>{let perms=user.permissions;try{if(typeof perms==='string')perms=JSON.parse(perms)}catch{perms=[]}return Array.isArray(perms)&&perms.includes(p)})());
