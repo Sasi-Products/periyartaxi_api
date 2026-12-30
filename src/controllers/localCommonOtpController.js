@@ -7,11 +7,39 @@ import { wrap, fail } from '../utils/http.js';
 
 const challenges = new Map();
 const roles = ['CUSTOMER','DRIVER','ADMIN','SUPER_ADMIN'];
-export const localCommonOtpEnabled = () => process.env.CUSTOMER_OTP_DELIVERY === 'local_console' && process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV === 'development' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_NAME === 'periyar_taxi_updated';
-export const useLocalOtp = handler => (req,res,next) => {
- if (!localCommonOtpEnabled()) return next();
- if (![req.socket.remoteAddress,req.socket.localAddress].every(address=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address))) return next(Object.assign(new Error('Local OTP requires a loopback connection'),{status:403}));
- return handler(req,res,next);
+export const localCommonOtpEnabled = () =>
+    process.env.CUSTOMER_OTP_DELIVERY === 'local_console' &&
+    process.env.OTP_DEV_MODE === 'true';
+
+export const useLocalOtp = handler => (req, res, next) => {
+    if (!localCommonOtpEnabled()) {
+        return next();
+    }
+
+    const expected = process.env.OTP_TEST_ACCESS_TOKEN;
+    const supplied = req.get('X-OTP-Test-Token');
+
+    if (!expected || !supplied) {
+        return next(Object.assign(
+            new Error('Authorized testing access required'),
+            { status: 403 }
+        ));
+    }
+
+    const a = crypto.createHash('sha256')
+        .update(expected).digest();
+
+    const b = crypto.createHash('sha256')
+        .update(supplied).digest();
+
+    if (!crypto.timingSafeEqual(a, b)) {
+        return next(Object.assign(
+            new Error('Invalid testing access'),
+            { status: 403 }
+        ));
+    }
+
+    return handler(req, res, next);
 };
 function identity(req, fallback) {
  const role = String(req.body.role || fallback).toUpperCase();
