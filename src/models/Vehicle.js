@@ -11,6 +11,7 @@ const objectField = (name) => ({
 });
 export default (sequelize) => {
   Vehicle.init({
+  attachedOwnerId: DataTypes.INTEGER,
     branchId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
     registration: { type: DataTypes.STRING(30), allowNull: false, unique: true },
     brand: DataTypes.STRING(80),

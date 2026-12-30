@@ -1,4 +1,5 @@
 import './src/config/env.js';
+import {start as startPaymentExceptionWorker} from './src/workers/paymentExceptionWorker.js';
 import http from 'node:http';
 import { localDriverDebugActive } from './src/services/localDriverDebugOtp.js';
 import app from './src/index.js';
@@ -25,10 +26,11 @@ async function startServer() {
     console.log(`Periyar Taxi API on port ${port}`);
     if (localDriverDebugActive()) console.log('Driver local debug OTP enabled on 127.0.0.1 only');
   };
-  if (localDriverDebugActive()) server.listen(port, '127.0.0.1', onListening);
+  if (process.env.CUSTOMER_OTP_DELIVERY === 'local_console' || localDriverDebugActive()) server.listen(port, '127.0.0.1', onListening);
   else server.listen(port, onListening);
 
   startDispatchWorker();
+  startPaymentExceptionWorker();
 }
 
 startServer().catch((error) => {

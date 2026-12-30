@@ -1,3 +1,4 @@
+import { useLocalOtp, requestLocalOtp, verifyLocalOtp } from '../controllers/localCommonOtpController.js';
 import { requestDriverOtp, verifyDriverOtp, issueDriverSupportOtp, issueDriverDemoGrant } from '../controllers/driverOtpController.js';
 import driverOtpRateLimit from 'express-rate-limit';
 import express from 'express';
@@ -7,9 +8,9 @@ import { auth, role } from "../middleware/auth.js";
 import rateLimit from "express-rate-limit";
 const r=express.Router();
 r.post('/login',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.login);
-r.post('/otp/request',rateLimit({windowMs:15*60_000,limit:5,standardHeaders:'draft-7',legacyHeaders:false}),c.otpRequest);
+r.post('/otp/request',rateLimit({windowMs:15*60_000,limit:5,standardHeaders:'draft-7',legacyHeaders:false}),useLocalOtp(requestLocalOtp('CUSTOMER')),c.otpRequest);
 r.post('/support-otp/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:15*60_000,limit:10,standardHeaders:'draft-7',legacyHeaders:false}),issueSupportLoginOtp);
-r.post('/otp/verify',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),c.otpVerify);
+r.post('/otp/verify',rateLimit({windowMs:15*60_000,limit:15,standardHeaders:'draft-7',legacyHeaders:false}),useLocalOtp(verifyLocalOtp('CUSTOMER')),c.otpVerify);
 r.post('/refresh',rateLimit({windowMs:60_000,limit:120}),c.refresh);
 r.post('/session/upgrade',auth,role('CUSTOMER'),c.upgradeLegacy);
 r.get('/sessions',auth,role('CUSTOMER'),c.sessions);
@@ -18,11 +19,11 @@ r.post('/logout',auth,c.logoutDevice);
 r.get('/me',auth,c.me);r.patch('/me',auth,c.updateMe);r.post('/change-password',auth,c.password);r.post('/logout-all',auth,c.logoutAll);
 r.post('/driver-otp/request',
     driverOtpRateLimit({windowMs:900000,limit:5}),
-    requestDriverOtp);
+    useLocalOtp(requestLocalOtp('DRIVER')),requestDriverOtp);
 
 r.post('/driver-otp/verify',
     driverOtpRateLimit({windowMs:900000,limit:15}),
-    verifyDriverOtp);
+    useLocalOtp(verifyLocalOtp('DRIVER')),verifyDriverOtp);
 
 r.post('/driver-support-otp/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:900000,limit:10}),issueDriverSupportOtp);
 r.post('/driver-demo-grant/:id',auth,role('SUPER_ADMIN'),rateLimit({windowMs:900000,limit:10}),issueDriverDemoGrant);

@@ -1,3 +1,4 @@
+import {finalFinance,frozenSettlement} from '../finance/service.js';
 import { syncRideRewards } from "./rewards.js";
 import { RideCharge, Payment } from '../models/index.js';
 import { openFare } from './bookingTerms.js';
@@ -10,8 +11,13 @@ import { DEPOT_MODE, finalizedDepotJourney } from './depotDistance.js';
 import { selectOutstationPlan } from '../utils/outstationPlans.js';
 
 const object = v => { if (typeof v === 'string') { try { v=JSON.parse(v); } catch { return {}; } } return v && typeof v==='object' && !Array.isArray(v) ? v : {}; };
-export async function recalculate(ride, transaction) {
-  const snapshot = object(ride.quote), estimate = object(snapshot.estimate);
+export async function recalculate(ride, transaction,actorId=null) {
+  if(ride.phase2SnapshotId)return frozenSettlement(ride,transaction);
+  const tariffEstimate=structuredClone(ride.quote?.estimate||{});
+  if(tariffEstimate.invoice)tariffEstimate.total=tariffEstimate.tariffTotal;
+  let finalTariff=tariffEstimate;
+  const snapshot = object(ride.quote), estimate = {...object(snapshot.estimate)};
+  if(estimate.invoice)estimate.total=estimate.tariffTotal;
   const metadata = object(ride.metadata);
   let baseFare = estimate.promotion ? estimate.promotion.basePaise/100 : Number(estimate.total ?? ride.estimatedFare ?? 0);
   let timing=null, distance=null, depotDistance=null, waitingFare=0;
@@ -49,9 +55,11 @@ export async function recalculate(ride, transaction) {
             fareDistance, Number(cfg.shortThresholdKm||100), ride.vehicleType || 'ALL', hours)
         : null,
     });
+    finalTariff={...estimate,...f,components:{...f.components,boundaryCharge:estimate.components?.boundaryCharge||0,...(estimate.boundaryPickup&&!estimate.depotDistance?{emptyPickup:estimate.components?.emptyPickup||0}:{})}};
     baseFare=ride.openDestination && estimate.openDestination
       ? openFare(estimate.openDestination,distance.distanceKm,timing.elapsedSeconds/3600).total
-      : money(f.total+Number(estimate.components?.boundaryCharge||0));
+      : money(f.total+Number(estimate.components?.boundaryCharge||0)+Number(estimate.boundaryPickup&&!estimate.depotDistance?estimate.components?.emptyPickup||0:0));
+    if(ride.openDestination&&estimate.openDestination){const opened=openFare(estimate.openDestination,distance.distanceKm,timing.elapsedSeconds/3600);finalTariff={...estimate,components:{baseFare:opened.baseFare,extraKmFare:opened.extraKmFare,extraHourFare:opened.extraHourFare}};}
     if (ride.service==='OUTSTATION' && mode===DEPOT_MODE) {
       metadata.finalOutstationPlan=f.outstationPlanSnapshot||null;
       metadata.finalOutstationRateSource=f.outstationPlanSnapshot?'PLAN':'DEFAULT_BAND_RATE';
@@ -64,7 +72,8 @@ export async function recalculate(ride, transaction) {
   const extrasPaise=extras.reduce((sum,charge)=>sum+paise(charge.amount),0);
   const basePaise=paise(money(baseFare));
   const discount=Math.min(basePaise,estimate.promotion?.totalDiscountPaise||0);
-  const totalPaise=basePaise-discount+paise(money(waitingFare))+extrasPaise;
+  const financial=ride.status==='COMPLETED'?await finalFinance(ride,{tariffEstimate:{...finalTariff,depotDistance:depotDistance||finalTariff.depotDistance},waiting:money(waitingFare),extras,elapsedSeconds:timing?.elapsedSeconds??null},transaction,actorId):null;
+  const totalPaise=financial?paise(financial.calculation.finalCustomerPayable):basePaise-discount+paise(money(waitingFare))+extrasPaise;
   const total=Number(rupees(totalPaise));
   const payments=await Payment.findAll({where:{rideId:ride.id,status:'SUCCESS'},transaction});
   const paidPaise=payments.reduce((sum,p)=>sum+Math.max(0,paise(p.amount)-Number(p.refundedPaise||0)),0);
@@ -77,6 +86,7 @@ export async function recalculate(ride, transaction) {
     baseFare,waitingFare,approvedExtras:Number(rupees(extrasPaise)),calculatedAt:new Date().toISOString(),
   }:metadata.timing;
   const update={
+    ...(financial?{phase2SnapshotId:financial.id}:{}),
     finalFare:rupees(totalPaise),
     metadata:{...metadata,timing:timingDetails,
       ...(depotDistance?.status==='PASSENGER_VERIFIED_EMPTY_LEGS_ESTIMATED'||depotDistance?.status==='PROVISIONAL'||depotDistance?.status==='UPDATED_DROP_ROUTE' ? {
@@ -94,5 +104,5 @@ export async function recalculate(ride, transaction) {
   });
   await ride.update(update,{transaction});
   await syncRideRewards(ride,total,transaction);
-  return {total,paid,outstanding:Number(rupees(Math.max(0,totalPaise-paidPaise))),timing:timingDetails,depotDistance};
+  return {invoice:financial?.calculation||null,total,paid,outstanding:Number(rupees(Math.max(0,totalPaise-paidPaise))),timing:timingDetails,depotDistance};
 }

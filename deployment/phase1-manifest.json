@@ -1,0 +1,10 @@
+{
+  "projectKind": "database",
+  "files": {
+    "deployment/apply_phase1.py": "6821f1cfc448741554f1b314a4cce0c1d6e511cf5431ffeb02914252c0d29614",
+    "docs/PHASE1_MASTER_DATABASE.md": "3eceeceaa2293b2be49ffff911365feb286be7c2ca4e8def67507db143953b81",
+    "scripts/master/database.js": "53826cb2a04734977ba9e52b0e183c926ce35cab6830561887abeb7b31328106",
+    "sql/master/001_master.sql": "d791af5de8a351bb65c91bbae4552e7f42219952e33d7e6b1dd971eec1905da0",
+    "sql/master/steps.json": "c7cde188eeb0bce3320c11856d9ef0711cce92a68dbcb5df0c0652bac8391d66"
+  }
+}

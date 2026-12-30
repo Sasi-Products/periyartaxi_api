@@ -7,7 +7,7 @@ export default (sequelize) => {
   customerId: DataTypes.INTEGER.UNSIGNED,
   collectedBy: DataTypes.INTEGER.UNSIGNED,
   amount: {type:DataTypes.DECIMAL(12,2),allowNull:false},
-  method: {type:DataTypes.ENUM('CASH','RAZORPAY','WALLET'),allowNull:false},
+  method: {type:DataTypes.ENUM('CASH','RAZORPAY','WALLET','UPI'),allowNull:false},
   status: {type:DataTypes.ENUM('CREATED','SUCCESS','FAILED','REVERSED'),defaultValue:'CREATED'},
   providerOrderId: DataTypes.STRING(120),
   providerPaymentId: {type:DataTypes.STRING(120),unique:true},

@@ -1,0 +1,99 @@
+{
+  "phase1_payment_attempts": [
+    "id",
+    "ride_id",
+    "created_by",
+    "request_key",
+    "recipient",
+    "recipient_name",
+    "recipient_type",
+    "amount",
+    "status",
+    "created_at",
+    "expires_at"
+  ],
+  "phase1_payment_evidence": [
+    "id",
+    "attempt_id",
+    "sha256",
+    "utr",
+    "result",
+    "ocr_amount"
+  ],
+  "phase1_payment_events": [
+    "id",
+    "attempt_id",
+    "from_status",
+    "to_status"
+  ],
+  "phase1_utr_claims": [
+    "utr",
+    "attempt_id"
+  ],
+  "attendance": [
+    "id",
+    "user_id",
+    "day",
+    "check_in_at",
+    "check_out_at",
+    "approval_status",
+    "approved_break_minutes",
+    "schedule_snapshot"
+  ],
+  "payroll": [
+    "id",
+    "user_id",
+    "period",
+    "status",
+    "calculation_snapshot"
+  ],
+  "payments": [
+    "id",
+    "amount",
+    "method",
+    "collected_by",
+    "status",
+    "reconciled_at",
+    "refunded_paise"
+  ],
+  "attached_vehicle_owners": [
+    "id",
+    "name",
+    "mobile",
+    "branch_id",
+    "active"
+  ],
+  "assignments": [
+    "id",
+    "attached_owner_id",
+    "vehicle_id",
+    "driver_id",
+    "starts_at",
+    "ends_at"
+  ],
+  "driver_profiles": [
+    "id",
+    "user_id",
+    "business_model",
+    "attached_owner_id"
+  ],
+  "audit_logs": [
+    "actor_id",
+    "action",
+    "entity",
+    "entity_id",
+    "before",
+    "after"
+  ],
+  "phase1_work_versions": [
+    "driver_id",
+    "effective_at",
+    "daily_minutes",
+    "hourly_overtime",
+    "monthly_salary"
+  ],
+  "periyar_schema_migrations": [
+    "name",
+    "applied_at"
+  ]
+}

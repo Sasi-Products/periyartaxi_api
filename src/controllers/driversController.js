@@ -1,3 +1,4 @@
+import {businessInput} from '../business/driverInput.js';
 import {inputLanguage,requireLanguage} from '../utils/i18n.js';
 import {notifyLocalized} from '../services/fcm.js';
 import bcrypt from 'bcryptjs';
@@ -138,7 +139,8 @@ export const list = wrap(async (req, res) => {
   const users = await User.findAll({ where, attributes: { exclude: ['passwordHash'] }, order: [['id', 'DESC']] });
   const profiles = await DriverProfile.findAll({ where: { userId: { [Op.in]: users.map((user) => user.id) } } });
   const lookup = new Map(profiles.map((p) => [p.userId, p.toJSON()]));
-  res.json(users.map((user) => ({ ...user.toJSON(), preferred_language:user.preferredLanguage, profile: lookup.get(user.id) || null })));
+  if(req.query.businessModel&&!['REVIEW_REQUIRED','COMPANY','ATTACHED','ACTING'].includes(req.query.businessModel))fail(400,'Invalid business model filter');
+  res.json(users.filter(user=>!req.query.businessModel||lookup.get(user.id)?.businessModel===req.query.businessModel).map((user) => ({ ...user.toJSON(), preferred_language:user.preferredLanguage, profile: lookup.get(user.id) || null })));
 });
 export const profile = wrap(async (req, res) => {
   const { user, profile: p } = await findDriver(req, req.user.role === 'DRIVER' ? 'me' : req.params.id);
@@ -149,6 +151,7 @@ export const profile = wrap(async (req, res) => {
 // One transaction creates login and driver profile, and private files are cleaned up if it fails.
 export const onboard = wrap(async (req, res) => {
   const body = req.body;
+  if(req.user.role!=='SUPER_ADMIN'&&['salaryRate','salaryType','overtimeRate'].some(k=>body[k]!=null&&body[k]!==''))fail(403,'Only Super Admin can configure salary and overtime');
   const name = text(body.name, 140);
   const username = text(body.username, 80);
   const password = String(body.password || '');
@@ -188,14 +191,17 @@ export const onboard = wrap(async (req, res) => {
       }, { transaction });
       createdUserId = user.id;
       stored = await saveDriverDocuments(req.files, user.id);
+      const classification=businessInput(req);
       const profileData = {
-        ...values, userId: user.id, kind, available: false,
+        ...values, userId: user.id, kind, ...classification, available: false,
         employeeCode: `PTD-${String(user.id).padStart(5, '0')}`,
         salaryType: values.salaryType || 'MONTHLY', salaryRate: values.salaryRate ?? 0, overtimeRate: values.overtimeRate ?? 0, adminEnabled: true,
         documents: driverDocumentLinks(user.id, stored), documentFiles: stored,
         verification: hasRequiredDocs ? 'PENDING' : 'NOT_SUBMITTED',
       };
       const driver = await DriverProfile.create(profileData, { transaction });
+      if(classification.businessModel)await sequelize.models.DriverBusinessModelHistory.create({driverProfileId:driver.id,...classification,updatedBy:req.user.id,effectiveAt:new Date()},{transaction});
+      if(classification.businessModel)await AuditLog.create({actorId:req.user.id,action:'DRIVER_BUSINESS_MODEL_CREATED',entity:'DriverProfile',entityId:String(driver.id),before:null,after:classification,ip:req.ip},{transaction});
       return { user, driver };
     });
   } catch (error) {
@@ -215,6 +221,7 @@ export const onboard = wrap(async (req, res) => {
 });
 
 export const updateProfile = wrap(async (req, res) => {
+  if(req.user.role!=='SUPER_ADMIN'&&['salaryRate','salaryType','overtimeRate'].some(k=>req.body[k]!==undefined))fail(403,'Only Super Admin can configure salary and overtime');
   const { profile: p, user } = await findDriver(req, req.user.role === 'DRIVER' ? 'me' : req.params.id);
   if (!user.active) fail(409,'Inactive driver cannot be edited');
   const fields = selectedProfileFields(req.body, { isDriver: req.user.role === 'DRIVER' });
@@ -301,6 +308,7 @@ async function recordDriverAudit(req, transaction, action, profileId, before, af
 // Never accept a raw verification status or password hash through this endpoint.
 export const editDetails = wrap(async (req, res) => {
   const body = req.body || {};
+  if(req.user.role!=='SUPER_ADMIN'&&['salaryRate','salaryType','overtimeRate'].some(k=>body[k]!==undefined))fail(403,'Only Super Admin can configure salary and overtime');
   const fields = selectedProfileFields(body);
   if (fields.emergencyContacts !== undefined) {
     if (!fields.emergencyContacts.length) fail(400, 'At least one emergency contact is required');
@@ -324,6 +332,12 @@ export const editDetails = wrap(async (req, res) => {
     result = await sequelize.transaction(async transaction => {
       const {user,profile} = await lockManagedDriver(req,transaction);
       driverId = user.id;
+      const classification=businessInput(req,profile);
+      if(Object.keys(classification).length){
+       await ensureNoActiveRide(driverId,transaction);
+       if(await Assignment.count({where:{driverId,active:true,endsAt:{[Op.gt]:new Date()}},transaction}))fail(409,'End vehicle assignments before changing business configuration');
+       Object.assign(fields,classification,{available:false});
+      }
       if (!user.active) fail(409,'Inactive driver cannot be edited');
       const branchChanged = changes.branchId !== undefined && changes.branchId !== user.branchId;
       if (branchChanged) {
@@ -351,6 +365,7 @@ export const editDetails = wrap(async (req, res) => {
       const before = {branchId:user.branchId,verification:profile.verification};
       await user.update(changes,{transaction});
       await profile.update(fields,{transaction});
+      if(Object.keys(classification).length)await sequelize.models.DriverBusinessModelHistory.create({driverProfileId:profile.id,...classification,updatedBy:req.user.id,effectiveAt:new Date()},{transaction});
       await recordDriverAudit(req,transaction,'DRIVER_DETAILS_EDITED',profile.id,before,{branchId:user.branchId,verification:profile.verification,fields:[...Object.keys(changes).filter(k=>k!=='passwordHash'),...Object.keys(fields)],passwordReset:!!password,documents:Object.keys(stored)});
       const safe = user.toJSON(); delete safe.passwordHash;
       return {user:safe,profile};
@@ -414,11 +429,9 @@ export const availability = wrap(async (req, res) => {
   if(!user?.active) fail(403,'Inactive driver');
   const p = await DriverProfile.findOne({ where: { userId: req.user.id },transaction,lock:transaction.LOCK.UPDATE });
   if (!p || p.verification !== 'APPROVED') fail(403, 'Driver is not approved');
-  const currentProfile=await DriverProfile.findOne({where:{userId:req.user.id}});
-  if(!currentProfile?.adminEnabled) fail(403,'Driver disabled for duty by admin');
-  const shift = await DriverShift.findOne({ where: { driverId: req.user.id, active: true }, order: [['id', 'DESC']] });
-  if (!shift) fail(422, 'Clock in before marking available');
-  await p.update({ available: !!req.body.available },{transaction});
+  if(typeof req.body.available !== 'boolean') fail(400,'available must be true or false');
+  if(req.body.available && !p.adminEnabled) fail(403,'Driver disabled by admin');
+  await p.update({ available: req.body.available },{transaction});
   res.json({ available: p.available });
   });
 });

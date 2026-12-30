@@ -3,7 +3,7 @@ const { Op } = SequelizePkg;
 import { Ride, RideDriver, RideWaitInterval, RideEvent, User, sequelize } from '../models/index.js';
 import { wrap, fail, positive } from '../utils/http.js';
 import { branchGuard, hasPermission } from '../middleware/auth.js';
-import { issueRideOtp, passengerMobile } from '../services/rideVerification.js';
+import { issueRideOtp, issueAppRideOtp, usesAppCode, passengerMobile } from '../services/rideVerification.js';
 import { addTripGpsSample } from '../services/tripTracking.js';
 import { tripTiming, calculateWaits } from '../services/rideTiming.js';
 import { recalculate } from '../services/rideFinance.js';
@@ -41,6 +41,11 @@ export const requestOtp = wrap(async(req,res) => {
   const ride=await Ride.findByPk(positive(req.params.id));await evidenceAccess(req,ride);
   if(req.user.role==='ADMIN'&&!hasPermission(req.user,'trips.override'))fail(403,'Missing trip verification permission');
   const stage=String(req.body.stage || '').toUpperCase();
+  if(usesAppCode(ride)){
+    const {otp,...receipt}=await issueAppRideOtp(ride.id,stage,req.user.id);
+    res.set('Cache-Control','private, no-store');
+    return res.json({...receipt,message:'Code available in customer app',...(req.user.role==='CUSTOMER'&&Number(ride.customerId)===Number(req.user.id)?{otp}:{})});
+  }
   const result=await issueRideOtp(ride,stage,req.user.id);
   await RideEvent.create({rideId:ride.id,actorId:req.user.id,event:`${stage}_OTP_REQUESTED`,message:`OTP sent to ${result.destinationHint}`});
   res.json({message:'Verification code sent to passenger',...result});

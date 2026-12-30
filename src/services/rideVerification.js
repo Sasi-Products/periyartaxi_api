@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { RideOtp, User } from '../models/index.js';
+import { RideOtp, User, Ride, sequelize } from '../models/index.js';
 import { fail } from '../utils/http.js';
 import { sendSms } from './sms.js';
 
@@ -18,6 +18,27 @@ export function passengerMobile(ride, customer) {
 }
 export function maskedMobile(value) {
   return value ? `••••••${String(value).slice(-4)}` : null;
+}
+import {appCode,usesAppCode} from './appRideOtpPolicy.js';
+export {usesAppCode};
+export async function issueAppRideOtp(rideId,stage,requestedBy){
+ return sequelize.transaction(async transaction=>{
+  const ride=await Ride.findByPk(rideId,{transaction,lock:transaction.LOCK.UPDATE});
+  if(!ride||!usesAppCode(ride))fail(409,'Passenger SMS verification is required');
+  if(!['START','END'].includes(stage)|| (stage==='START'&&!['ASSIGNED','ARRIVING'].includes(ride.status))||(stage==='END'&&ride.status!=='IN_PROGRESS'))fail(409,'Trip verification stage changed');
+  let row=await RideOtp.findOne({where:{rideId,stage},transaction,lock:transaction.LOCK.UPDATE});
+  const now=Date.now();
+  if(row&&!row.usedAt&&new Date(row.expiresAt).getTime()>now&&row.attempts<MAX_ATTEMPTS){
+   const code=appCode(rideId,stage,row.issuedAt);
+   if(await bcrypt.compare(code,row.codeHash))return {stage,otp:code,issuedAt:row.issuedAt,expiresInSeconds:Math.ceil((new Date(row.expiresAt).getTime()-now)/1000)};
+  }
+  // A locked-out code cannot be reset before expiration.
+  if(row&&!row.usedAt&&new Date(row.expiresAt).getTime()>now&&row.attempts>=MAX_ATTEMPTS)fail(429,'Wait for the current verification code to expire');
+  const issuedAt=new Date(Math.floor(now/1000)*1000),code=appCode(rideId,stage,issuedAt);
+  const values={rideId,stage,codeHash:await bcrypt.hash(code,10),issuedAt,expiresAt:new Date(issuedAt.getTime()+OTP_LIFETIME_MS),usedAt:null,attempts:0,requestedBy,destinationHint:null};
+  if(row)await row.update(values,{transaction});else await RideOtp.create(values,{transaction});
+  return {stage,otp:code,issuedAt,expiresInSeconds:OTP_LIFETIME_MS/1000};
+ });
 }
 export async function issueRideOtp(ride, stage, requestedBy) {
   if (!['START','END'].includes(stage)) fail(400,'Invalid trip verification stage');

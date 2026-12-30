@@ -1,4 +1,4 @@
-import { sequelize, Branch, Vehicle, VehicleServiceLog, VehicleOdometerLog, Expense } from '../models/index.js';
+import { sequelize, Branch, Vehicle, VehicleServiceLog, VehicleOdometerLog, Expense, AuditLog } from '../models/index.js';
 import { wrap, fail, positive, num } from '../utils/http.js';
 import { branchGuard } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
@@ -24,6 +24,7 @@ function validDate(value, label) {
 }
 function sanitize(input, { create = false } = {}) {
   const body = {};
+  if(input.attachedOwnerId!==undefined)body.attachedOwnerId=input.attachedOwnerId==null||input.attachedOwnerId===''?null:positive(input.attachedOwnerId,'attached owner');
   for (const f of TEXT_FIELDS) if (input[f] !== undefined) body[f] = clean(input[f], f === 'notes' ? 3000 : 180);
   for (const f of NUM_FIELDS) if (input[f] !== undefined) body[f] = input[f] === '' || input[f] == null ? null : num(input[f], f);
   for (const f of DATE_FIELDS) if (input[f] !== undefined) body[f] = validDate(input[f], f);
@@ -99,11 +100,16 @@ export const update = wrap(async (req, res) => {
   if (data.odometerKm !== undefined) fail(400, 'Use the odometer reading endpoint');
   const next = { ...v.toJSON(), ...data };
   checkOwnership(next);
-  if (next.ownershipType === 'COMPANY') { data.ownerDetails = {}; data.attachmentTerms = {}; }
+  if (next.ownershipType === 'COMPANY') { data.attachedOwnerId=null; data.ownerDetails = {}; data.attachmentTerms = {}; }
   if (data.ownershipType !== undefined && data.ownershipType !== v.ownershipType) data.verification = 'PENDING';
   if (['ownerDetails', 'attachmentTerms', 'registrationDate', 'insuranceExpiry', 'pollutionExpiry', 'permitExpiry', 'fitnessExpiry', 'roadTaxExpiry'].some(field => data[field] !== undefined)) data.verification = 'PENDING';
-  await v.update(data);
-  await audit(req, 'VEHICLE_UPDATED', 'Vehicle', v.id);
+  await sequelize.transaction(async transaction=>{
+    await v.reload({transaction,lock:transaction.LOCK.UPDATE});
+    const before=v.toJSON();
+    checkOwnership({...before,...data});
+    await v.update(data,{transaction});
+    await AuditLog.create({actorId:req.user.id,action:'VEHICLE_UPDATED',entity:'Vehicle',entityId:String(v.id),before,after:v.toJSON(),ip:req.ip},{transaction});
+  });
   res.json(v);
 });
 export const verify = wrap(async (req, res) => {

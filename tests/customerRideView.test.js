@@ -54,6 +54,10 @@ test('cancellation locks the ride and retries leave one cancellation event', asy
   });
   t.mock.method(User,'findByPk',async (id,options)=>{
     assert.equal(id,10);
+    if(options.attributes){
+      assert.deepEqual(options.attributes,['preferredLanguage','active']);
+      return {id,active:true,preferredLanguage:'en'};
+    }
     assert.equal(options.lock,trx.LOCK.UPDATE);
     return {id};
   });

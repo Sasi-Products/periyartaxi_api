@@ -1,3 +1,12 @@
+import {getRoute} from '../services/googleMaps.js';
+import {bookingRoadRoute,normalizedPoint} from '../services/bookingRoadRoute.js';
+import {currentGps,confirmedPosition} from '../services/manualDriverPosition.js';
+import {ManualDriverPosition} from '../models/ManualDriverPosition.js';
+import {minor as financeMinor,decimal as financeDecimal} from '../finance/engine.js';
+const decimalAmount=v=>financeDecimal(financeMinor(v));
+import {quoteFinance,visibleEstimate,source as bookingSource} from '../finance/service.js';
+import {TripFinancialSnapshot,TripWalletObligation,AuditLog} from '../models/index.js';
+import {publicInvoice} from '../finance/engine.js';
 import {creditTrip,enabled as driverWalletEnabled} from '../services/driverWallet.js';
 import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import { driverRentCatalog } from '../services/driverRentCatalog.js';
@@ -21,7 +30,7 @@ import { branchGuard, hasPermission } from "../middleware/auth.js";
 import { mobile as checkMobile } from "../utils/validate.js";
 import { scopedCustomer, findCustomerByPhone, sameMobile } from "../services/customerAccess.js";
 import { Branch, Vehicle, DriverProfile, DriverLocation, RideGpsSample, Review } from '../models/index.js';
-import { eligibleDrivers } from '../services/dispatch.js';
+import { eligibleDrivers, inspectDrivers } from '../services/dispatch.js';
 import { validPoint, insidePolygon } from '../utils/geo.js';
 import { pickupEstimate } from "../services/pickupEstimate.js";
 import { customerCanTrack, freshDriverFix } from '../services/customerRideView.js';
@@ -68,7 +77,7 @@ export const bookingOptions = wrap(async(req,res)=>{
 
 export const quote = wrap(async (req, res) => {
   const result = await buildQuote(req, req.body);
-  await priceRewards(req.user.role==='CUSTOMER'?req.user.id:null,req.body,result);
+  await priceRewards(req.user.role==='CUSTOMER'?req.user.id:null,req.body,result,undefined,undefined,req);
   let fleetSeats = null;
   if (['LOCAL', 'LOCAL_PACKAGE', 'OUTSTATION'].includes(result.estimate.service) && req.body.vehicleType) {
     const seatsWhere = {
@@ -90,7 +99,7 @@ export const quote = wrap(async (req, res) => {
     branchId: result.branchId, distanceKm: result.route.distanceKm, billableKm: result.estimate.billedKm,
     depotDistance: result.estimate.depotDistance || null,
     durationMinutes: result.estimate.depotDistance?.passengerDurationMinutes ?? result.route.durationMinutes,
-    estimate: result.estimate, overviewPolyline: result.route.overviewPolyline, fleetSeats,
+    estimate: visibleEstimate(result.estimate), overviewPolyline: result.route.overviewPolyline, fleetSeats,
   });
 });
 async function quoteAvailability(body,result){
@@ -99,13 +108,17 @@ async function quoteAvailability(body,result){
     return {status:'SCHEDULED',eligibleDrivers:null};
   const candidates=await eligibleDrivers({
     id:0,branchId:result.branchId,service:result.estimate.service,pickup:body.pickup,
-    vehicleType:body.vehicleType,customerVehicle:body.customerVehicle,scheduledAt:schedule.scheduledAt
+    vehicleType:body.vehicleType,customerVehicle:body.customerVehicle,scheduledAt:schedule.scheduledAt,paymentPreference:body.paymentPreference,businessModel:body.businessModel
   });
   const requested=result.estimate.service==='VALET' ? Number(body.requiredDrivers ?? 1) : 1;
   return {status:candidates.length>=requested?'DRIVERS_AVAILABLE':'NO_DRIVERS_NOW',eligibleDrivers:candidates.length};
 }
 
 export const create = wrap(async (req, res) => {
+  if(req.body.businessModel&&!['COMPANY','ATTACHED','ACTING','REVIEW_REQUIRED'].includes(req.body.businessModel))fail(400,'Invalid business model');
+  if(req.body.businessModel==='ACTING'&&req.body.service!=='DRIVER_RENT')fail(400,'Acting Driver uses DRIVER_RENT service');
+  if(req.body.service==='DRIVER_RENT'&&req.body.businessModel&&req.body.businessModel!=='ACTING')fail(400,'Driver for Rent requires ACTING business model');
+  if(req.body.bookingSource!=null&&!['CUSTOMER_MOBILE_APP','CUSTOMER_WEB','ADMIN_CRM'].includes(req.body.bookingSource))fail(400,'Unsupported booking source');
   const operator = ['SUPER_ADMIN', 'ADMIN'].includes(req.user.role);
   const service = req.body.service;
   const branchId = positive(req.body.branchId, 'branch ID');
@@ -130,8 +143,6 @@ export const create = wrap(async (req, res) => {
   const result=await buildQuote(req,req.body);
   if (result.estimate.convertedFrom) fail(409,'This route requires Outstation pricing. Confirm the service change and review a new fare.','CONVERSION_REQUIRED');
   const checkQuote=key || req.body.quoteToken || req.body.openDestination || result.stops.length || req.body.couponCodes?.length || req.body.rewardPoints;
-  if(!rewardsEnabled() && checkQuote && !req.body.couponCodes?.length && !req.body.rewardPoints)
-    assertQuote(req.body.quoteToken,req.user.id,req.body,result);
   const requiredDrivers = service === 'VALET' ? num(req.body.requiredDrivers ?? 1, 'required drivers', 1) : 1;
   const guestName = String(req.body.guestName || '').trim().slice(0, 140);
   const guestMobile = String(req.body.guestMobile || '').trim() ? checkMobile(req.body.guestMobile) : null;
@@ -207,6 +218,8 @@ export const create = wrap(async (req, res) => {
     estimatedFare: result.estimate.total,
     startOtpHash: null,
     createdBy: req.user.id,
+    bookingSource: bookingSource(req),
+    businessModel: service==='DRIVER_RENT'?'ACTING':(req.body.businessModel||'REVIEW_REQUIRED'),
     notes: req.body.notes || null,
     metadata: { scheduleUtc:{scheduledAt:scheduledAt.toISOString(),returnAt:returnAt?.toISOString()??null},
       settlementMode:'CUSTOMER_ROUTE', bookingChannel: operator ? req.user.role : 'APP', passengerNoPhone: (operator || req.body.bookingFor === 'OTHERS') && req.body.passengerNoPhone === true, bookedForOthers: req.body.bookingFor === 'OTHERS' }
@@ -229,11 +242,12 @@ export const create = wrap(async (req, res) => {
       const previous=key && await scopedRequest(req,key,hash,transaction);
       if(previous){replayed=true;return previous}
     }
-    await priceRewards(customer,req.body,priced,transaction);
-    if(rewardsEnabled() && checkQuote)assertQuote(req.body.quoteToken,req.user.id,req.body,priced);
+    await priceRewards(customer,req.body,priced,transaction,undefined,req);
+    if(checkQuote)assertQuote(req.body.quoteToken,req.user.id,req.body,priced);
     const record = await Ride.create({...data,estimatedFare:priced.estimate.total,
       quote:{...data.quote,estimate:priced.estimate}}, { transaction });
     await commitRewards(record,priced.estimate.promotion,transaction);
+    if(priced.estimate.financialContext&&['ATTACHED','ACTING'].includes(data.businessModel)&&['WALLET','RAZORPAY'].includes(paymentPreference))fail(422,'Driver-collected trips must not also collect through the company gateway or customer wallet');
     if(paymentPreference==='WALLET'&&priced.estimate.total>0)await reserveRide(record,priced.estimate.total,transaction);
     await RideEvent.create({rideId:record.id,actorId:req.user.id,event:'BOOKING_CREATED',message:''},{transaction});
     return record;
@@ -247,8 +261,8 @@ export const create = wrap(async (req, res) => {
   }
   if(replayed)return res.status(200).json({ride:serializeRide(ride),replayed:true});
   emitRide(ride);
+  if (scheduledAt.getTime() <= Date.now() + 15 * 60000) {try{await dispatch(ride.id);await ride.reload()}catch(error){console.error('Dispatch failed:',error.message)}}
   if (operator) await audit(req, req.body.forceManualRoute ? 'TRIP_CREATED_MANUAL_ROUTE' : 'TRIP_CREATED', 'Ride', ride.id, null, { customerId: ride.customerId, estimatedFare: ride.estimatedFare });
-  if (scheduledAt.getTime() <= Date.now() + 15 * 60000) dispatch(ride.id).catch(error => console.error('Dispatch failed:', error));
   res.status(201).json({ride:serializeRide(ride)});
 });
 function routeUpdateBody(ride,body){
@@ -266,6 +280,7 @@ async function routeChange(req,ride){
   if (reason.length<6) fail(400,'Enter a reason for the new route');
   const draft={...routeUpdateBody(ride,req.body),reason};
   const result=await buildQuote(req,draft);
+  if(ride.quote?.estimate?.financialContext){if(ride.quote?.estimate?.promotion?.totalDiscountPaise)fail(409,'Rebook discounted trips to change the route under the approved financial rules');await quoteFinance(req,{...draft,bookingSource:ride.bookingSource,businessModel:ride.businessModel},result,undefined,ride.quote.estimate.financialContext);}
   if (result.estimate.convertedFrom) fail(409,'Cancel and rebook as Outstation to accept the service change');
   return {draft,result};
 }
@@ -304,16 +319,43 @@ export const list =wrap(async(req,res)=>{let where={};const u=req.user;if(u.role
  if(u.role==='ADMIN')where.branchId=u.branchId;
  if(u.role==='DRIVER'){const ids=(await RideDriver.findAll({where:{driverId:u.id},attributes:['rideId']})).map(x=>x.rideId);where.id={[Op.in]:ids}}
  if(req.query.status)where.status=req.query.status;if(req.query.service)where.service=req.query.service;
+ if(req.query.rideId!=null){const id=positive(req.query.rideId,'booking ID');if(u.role==='DRIVER'){where[Op.and]=[{id}]}else where.id=id;}
  if(u.role==='CUSTOMER' && req.query.active==='true') {
   where.status = {[Op.in]: ['REQUESTED', 'SEARCHING', 'OFFERED', 'NO_DRIVER', 'ASSIGNED', 'ARRIVING', 'IN_PROGRESS']};
   where[Op.or] = [{scheduledAt: null}, {scheduledAt: {[Op.lte]: new Date(Date.now() + 15 * 60_000)}}];
  }
  if(req.query.branchId&&u.role==='SUPER_ADMIN')where.branchId=positive(req.query.branchId);
- let rows=await Ride.findAll({where,order:[['id','DESC']],limit:300});res.json(rows.map(serializeRide))});
+ const order=[[_pkg_sequelize.literal("CASE WHEN status IN ('ASSIGNED','ARRIVING','IN_PROGRESS') THEN 0 ELSE 1 END"),'ASC'],['updatedAt','DESC'],['id','DESC']];
+ let rows=await Ride.findAll({where,order,limit:300});res.set('Cache-Control','private, no-store');res.json(rows.map(serializeRide))});
+export function driverPassengerContact(ride, customer) {
+  let meta = ride.metadata || {};
+  if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = {}; } }
+  if (meta.passengerNoPhone === true) return null;
+  const normalize = value => {
+    const number = String(value ?? '').trim().replace(/[\s().-]/g, '');
+    return /^\+?[0-9]{10,15}$/.test(number) ? number : null;
+  };
+  if (meta.bookedForOthers === true) return normalize(ride.guestMobile);
+  return meta.bookingChannel === 'APP'
+    ? normalize(customer?.mobile) || normalize(ride.guestMobile)
+    : normalize(ride.guestMobile) || normalize(customer?.mobile);
+}
+
+export const driverContact = wrap(async (req,res) => {
+  const ride = await Ride.findByPk(positive(req.params.id));
+  if (!ride || !['ASSIGNED','ARRIVING','IN_PROGRESS'].includes(ride.status) ||
+      !await isAssigned(ride,req.user)) fail(404,'Ride unavailable');
+  const customer = ride.customerId ? await User.findByPk(ride.customerId) : null;
+  res.set('Cache-Control','no-store');
+  res.json({passengerContact:driverPassengerContact(ride,customer)});
+});
 export const one = wrap(async (req, res) => {
   const ride = await Ride.findByPk(positive(req.params.id));
   await assertRead(req, ride);
   const data = serializeRide(ride);
+  res.set('Cache-Control','private, no-store');
+  data.pickup=normalizedPoint(ride.pickup);data.dropoff=normalizedPoint(ride.dropoff);
+  if(ride.phase2SnapshotId){const snap=await TripFinancialSnapshot.findByPk(ride.phase2SnapshotId);if(snap){const financialViewer=req.user.role==='SUPER_ADMIN'||req.user.role==='DRIVER'||hasPermission(req.user,'payments.manage');if(financialViewer){const obligation=await TripWalletObligation.findOne({where:{snapshotId:snap.id}});data.invoice={...snap.calculation,walletCollectionStatus:obligation?.status||'NOT_REQUIRED'};}else data.invoice=publicInvoice(snap.calculation);}}
   const [charges, events, payments, driver, vehicle, customer, review] = await Promise.all([
     RideCharge.findAll({where: {rideId: ride.id}}),
     RideEvent.findAll({where: {rideId: ride.id}, order: [['id', 'DESC']], limit: 100}),
@@ -327,6 +369,7 @@ export const one = wrap(async (req, res) => {
   ]);
   res.json({
     ...data, charges, events, payments, review,
+    ...(req.user.role==='DRIVER'&&['ASSIGNED','ARRIVING','IN_PROGRESS'].includes(ride.status)&&await isAssigned(ride,req.user)?{passengerContact:driverPassengerContact(ride,customer)}:{}),
     customer: customer ? {id: customer.id, name: customer.name, mobile: customer.mobile} : null,
     driver: driver ? {name: driver.name, mobile: driver.mobile} : null,
     vehicle: vehicle ? {
@@ -336,6 +379,41 @@ export const one = wrap(async (req, res) => {
   });
 });
 
+// Routes are restricted to the currently assigned driver. No caller-supplied
+// arbitrary origin/destination and no server Maps key exposed to the phone.
+export const driverRoute=wrap(async(req,res)=>{
+ const ride=await Ride.findByPk(positive(req.params.id));
+ const active=['ASSIGNED','ARRIVING','IN_PROGRESS'];
+ if(!ride||!active.includes(ride.status)||!await isAssigned(ride,req.user))fail(404,'Ride unavailable');
+ const mode=req.query.mode||'TRIP';
+ if(!['TRIP','PICKUP'].includes(mode))fail(400,'Invalid route mode');
+ let route,originSource=null;
+ if(mode==='PICKUP'){
+  if(ride.status!=='ASSIGNED')fail(409,'Pickup navigation is no longer required');
+  const [gps,manual]=await Promise.all([DriverLocation.findOne({where:{driverId:req.user.id}}),ManualDriverPosition.findByPk(req.user.id)]);
+  const fix=currentGps(gps,ride.branchId)||confirmedPosition(manual,null,ride.branchId);
+  if(!fix)fail(409,'Obtain a current phone location or confirm your position on the map');
+  originSource=fix.source||'GPS';
+  route=await getRoute(fix,ride.pickup);
+ }else{
+  route=await bookingRoadRoute(ride);
+ }
+ const fresh=await Ride.findByPk(ride.id);
+ if(!fresh||!active.includes(fresh.status)||!await isAssigned(fresh,req.user)||fresh.routeRevision!==ride.routeRevision||(mode==='PICKUP'&&fresh.status!=='ASSIGNED'))fail(409,'Ride changed; refresh');
+ res.set('Cache-Control','private, no-store');
+ res.json({rideId:ride.id,routeRevision:ride.routeRevision,overviewPolyline:route.overviewPolyline,routePoints:route.routePoints,distanceKm:route.distanceKm,durationMinutes:route.durationMinutes,originSource});
+});
+// CRM route uses the same verified passenger geometry as the driver.
+export const bookedRoute=wrap(async(req,res)=>{
+ const ride=await Ride.findByPk(positive(req.params.id));
+ await assertRead(req,ride);
+ const route=await bookingRoadRoute(ride);
+ const fresh=await Ride.findByPk(ride.id);
+ if(!fresh||fresh.routeRevision!==ride.routeRevision)fail(409,'Booking route changed; refresh');
+ await assertRead(req,fresh);
+ res.set('Cache-Control','private, no-store');
+ res.json({rideId:ride.id,routeRevision:ride.routeRevision,overviewPolyline:route.overviewPolyline,routePoints:route.routePoints,source:route.source});
+});
 async function trackingRide(req) {
   const ride = await Ride.findByPk(positive(req.params.id));
   await assertRead(req, ride);
@@ -388,24 +466,34 @@ export const offers = wrap(async(req,res)=>{
  const offers=await RideOffer.findAll({where:{driverId:req.user.id,status:'PENDING',expiresAt:{[Op.gt]:new Date()}},order:[['id','DESC']],limit:50});
  const rows=await Ride.findAll({where:{id:{[Op.in]:offers.map(o=>o.rideId)}}});
  const lookup=new Map(rows.map(r=>[r.id,r]));
- res.json(offers.flatMap(o=>{const r=lookup.get(o.rideId);if(!r||!['OFFERED','ASSIGNED'].includes(r.status))return [];return [{...o.toJSON(),ride:{id:r.id,pickupAddress:r.pickupAddress,dropoffAddress:r.dropoffAddress,estimatedFare:r.estimatedFare,distanceKm:r.distanceKm,durationMinutes:r.durationMinutes}}]}));
+ res.json(offers.flatMap(o=>{const r=lookup.get(o.rideId);if(!r||!['OFFERED','ASSIGNED'].includes(r.status))return [];return [{...o.toJSON(),ride:{id:r.id,pickupAddress:r.pickupAddress,dropoffAddress:r.dropoffAddress,estimatedFare:r.estimatedFare,distanceKm:r.distanceKm,durationMinutes:r.durationMinutes,bookingSource:r.bookingSource,vehicleType:r.vehicleType,service:r.service}}]}));
+});
+export const offerOutcome=wrap(async(req,res)=>{
+ const offer=await RideOffer.findOne({where:{id:positive(req.params.offerId),driverId:req.user.id}});
+ if(!offer)fail(404,'Offer not found');
+ const ride=await Ride.findByPk(offer.rideId);
+ const filled=ride&&await RideDriver.count({where:{rideId:ride.id,status:{[Op.in]:['ASSIGNED','COMPLETED']}}})>=ride.requiredDrivers;
+ res.json({assignedElsewhere:!!(filled&&offer.status!=='ACCEPTED'),status:offer.status});
 });
 export const offerResponse =wrap(async(req,res)=>{const result=await respond(positive(req.params.id),req.user.id,!!req.body.accept);res.json({accepted:result.accepted,ride:result.ride})});
+export const dispatchReadiness=wrap(async(req,res)=>{
+ const result=await inspectDrivers({branchId:req.user.branchId},undefined,{driverId:req.user.id});
+ const row=result.eligible[0]||result.excluded[0];
+ res.set('Cache-Control','private, no-store');
+ res.json({ready:!!result.eligible.length,reason:row?.reasons?.[0]||(!row?'Driver profile unavailable':null),reasons:row?.reasons||[],manualSelected:!!row?.manualSelected,locationSource:row?.locationSource||null,vehicle:row?.vehicle||null});
+});
 export const eligibleForAssignment = wrap(async(req,res)=>{
  const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip not found');branchGuard(req,ride.branchId);
- if(!['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED'].includes(ride.status))return res.json([]);
- if(await RideDriver.count({where:{rideId:ride.id,status:'ASSIGNED'}})>=ride.requiredDrivers)return res.json([]);
- const candidates=await eligibleDrivers(ride);
+ const diagnostics=req.query.diagnostics==='1';
+ const filled=await RideDriver.count({where:{rideId:ride.id,status:'ASSIGNED'}})>=ride.requiredDrivers;
+ res.set('Cache-Control','private, no-store');
+ if(filled||!['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED'].includes(ride.status))return res.json(diagnostics?{eligible:[],excluded:[],pending:0,filled:true}:[]);
+ const result=await inspectDrivers(ride);
  const assigned=await RideDriver.findAll({where:{rideId:ride.id,status:'ASSIGNED'},attributes:['driverId']});
  const existing=new Set(assigned.map(d=>Number(d.driverId)));
- const result=[];
- for(const candidate of candidates){
-  if(existing.has(Number(candidate.driverId)))continue;
-  const driver=await User.findByPk(candidate.driverId,{attributes:['id','name']});
-  const vehicle=candidate.vehicleId?await Vehicle.findByPk(candidate.vehicleId,{attributes:['id','registration','type']}):null;
-  if(driver)result.push({id:driver.id,name:driver.name,vehicle:vehicle?{registration:vehicle.registration,type:vehicle.type}:null});
- }
- res.set('Cache-Control','private, no-store');res.json(result);
+ const eligible=result.eligible.filter(d=>!existing.has(Number(d.id))).map(({id,name,vehicle,distanceKm,locationSource})=>({id,name,vehicle,distanceKm,locationSource}));
+ const pending=await RideOffer.count({where:{rideId:ride.id,status:'PENDING',expiresAt:{[Op.gt]:new Date()}}});
+ res.json(diagnostics?{eligible,excluded:result.excluded.filter(d=>!existing.has(Number(d.id))),pending,scheduled:!!(ride.scheduledAt&&new Date(ride.scheduledAt)>new Date(Date.now()+15*60000)),overdue:!!(ride.scheduledAt&&new Date(ride.scheduledAt)<new Date(Date.now()-24*60*60*1000)),filled:false}:eligible);
 });
 export const manualAssign =wrap(async(req,res)=>{const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip not found');branchGuard(req,ride.branchId);if(!['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED'].includes(ride.status))fail(409,'Cannot assign this trip');const d=await User.findByPk(positive(req.body.driverId));if(!d||d.role!=='DRIVER'||d.branchId!==ride.branchId)fail(422,'Driver not in this branch');
  if(ride.service==='DRIVER_RENT'){const profile=await DriverProfile.findOne({where:{userId:d.id}});if(!profile||profile.kind!=='ACTING'||!profile.adminEnabled)fail(422,'Driver for Rent requires an active acting driver');if(ride.customerVehicle?.category&&Array.isArray(profile.rentCapabilities)&&profile.rentCapabilities.length&&!profile.rentCapabilities.includes(ride.customerVehicle.category))fail(422,'Acting driver cannot handle this customer vehicle class');}
@@ -414,19 +502,22 @@ export const manualAssign =wrap(async(req,res)=>{const ride=await Ride.findByPk(
   if (!locked || !['REQUESTED','SEARCHING','OFFERED','NO_DRIVER','ASSIGNED'].includes(locked.status)) fail(409,'Cannot assign this trip');
   await User.findByPk(d.id,{transaction,lock:transaction.LOCK.UPDATE});
   const available=(await eligibleDrivers(locked,transaction)).find(x=>x.driverId===d.id);
-  if(!available)fail(422,'Driver is not eligible, on shift, verified, or available');
+  if(!available)fail(422,'Driver is not eligible, verified, or available');
   if (await RideDriver.count({where:{rideId:locked.id,driverId:d.id,status:'ASSIGNED'},transaction})) fail(409,'Already assigned');
   if (await RideDriver.count({where:{rideId:locked.id,status:'ASSIGNED'},transaction}) >= locked.requiredDrivers) fail(409,'All required drivers assigned');
-  await RideOffer.update({status:'EXPIRED'},{where:{rideId:locked.id,status:'PENDING'},transaction});
+  const count=await RideDriver.count({where:{rideId:locked.id,status:'ASSIGNED'},transaction});
+  const losers=count+1>=locked.requiredDrivers?await RideOffer.findAll({where:{rideId:locked.id,status:'PENDING',driverId:{[Op.ne]:d.id}},transaction}):[];
+  await RideOffer.update({status:'ACCEPTED'},{where:{rideId:locked.id,status:'PENDING',driverId:d.id},transaction});
+  if(losers.length)await RideOffer.update({status:'EXPIRED'},{where:{id:{[Op.in]:losers.map(o=>o.id)}},transaction});
   await RideDriver.create({rideId:locked.id,driverId:d.id,vehicleId:available.vehicleId},{transaction});
-  await locked.update({assignedDriverId:locked.assignedDriverId||d.id,vehicleId:locked.vehicleId||available.vehicleId,status:'ASSIGNED'},{transaction});
-  return locked;
+  await locked.update({assignedDriverId:locked.assignedDriverId||d.id,vehicleId:locked.vehicleId||available.vehicleId,status:'ASSIGNED',businessModel:locked.assignedDriverId?locked.businessModel:available.businessModel,attachedOwnerId:locked.assignedDriverId?locked.attachedOwnerId:available.attachedOwnerId},{transaction});
+  return {ride:locked,losers:losers.map(o=>o.driverId)};
  });
- await changeEvent(req,assigned,'MANUAL_ASSIGNMENT');
- await audit(req,'TRIP_MANUAL_ASSIGN','Ride',assigned.id,null,{driverId:d.id});
- await notifyRide(assigned);
- await notify(d.id,'Trip assigned',`Pickup: ${assigned.pickupAddress||'See trip details'}`,{rideId:assigned.id});
- res.json(assigned);
+ await Promise.allSettled(assigned.losers.map(id=>notify(id,'Ride assigned','Another driver accepted this ride.',{rideId:ride.id,type:'offer.assigned'},'offer-assigned:'+ride.id)));
+ await changeEvent(req,assigned.ride,'MANUAL_ASSIGNMENT');
+ await audit(req,'TRIP_MANUAL_ASSIGN','Ride',assigned.ride.id,null,{driverId:d.id});
+ await notify(d.id,'Trip assigned',`Pickup: ${assigned.ride.pickupAddress||'See trip details'}`,{rideId:assigned.ride.id});
+ res.json(assigned.ride);
 });
 export const arrive = wrap(async (req,res) => {
  const ride = await Ride.findByPk(positive(req.params.id));
@@ -519,7 +610,7 @@ export const finish=wrap(async(req,res)=>{
     await locked.update({status:'COMPLETED',endedAt,metadata},{transaction});
     await RideWaitInterval.update({endedAt},{where:{rideId:locked.id,endedAt:null,status:'PENDING'},transaction});
     await RideEvent.create({rideId:locked.id,actorId:req.user.id,event:'TRIP_COMPLETED',payload:{verification,manualDistance:metadata.verifiedDistanceKm??null}},{transaction});
-    result=await recalculate(locked,transaction);
+    result=await recalculate(locked,transaction,req.user.id);
     if(result.depotDistance?.status==='REQUIRES_RETURN_ROUTE_REVIEW') {
       if(driverWalletEnabled())fail(409,'Resolve depot return route before wallet settlement');
     }
@@ -557,9 +648,28 @@ export const cancel = wrap(async (req, res) => {
   delete data.startOtpHash;
   res.json(data);
 });
-export const charges =wrap(async(req,res)=>{const ride=await Ride.findByPk(positive(req.params.id));await assertRead(req,ride);if(!await isAssigned(ride,req.user)&&!['ADMIN','SUPER_ADMIN'].includes(req.user.role))fail(403,'Not assigned');if(!['IN_PROGRESS','COMPLETED'].includes(ride.status))fail(409,'Charges only during or after trips');
- const type=req.body.type;if(!['DRIVER_BETA','TOLL','PARKING','FOOD','HILL','WAITING','EXTRA_KM','OTHER'].includes(type))fail(400,'Invalid charge type');const amount=num(req.body.amount,'charge amount');if(amount>100000)fail(400,'Charge too large');
- if(type==='WAITING'&&ride.service==='LOCAL'&&Number(ride.quote?.estimate?.pricingSnapshot?.waitingPerMinute)>0)fail(409,'Local waiting is calculated from approved waiting intervals; do not add a second waiting charge');
- const approved=['ADMIN','SUPER_ADMIN'].includes(req.user.role);const charge=await RideCharge.create({rideId:ride.id,type,amount,note:String(req.body.note||'').slice(0,1000),createdBy:req.user.id,status:approved?'APPROVED':'PENDING',approvedBy:approved?req.user.id:null});if(approved&&ride.status==='COMPLETED')await recalculate(ride);await audit(req,'CHARGE_ADDED','RideCharge',charge.id,null,{type,amount,status:charge.status});res.status(201).json(charge)});
-export const approveCharge =wrap(async(req,res)=>{const charge=await RideCharge.findByPk(positive(req.params.chargeId));if(!charge)fail(404,'Charge missing');const ride=await Ride.findByPk(charge.rideId);branchGuard(req,ride.branchId);await charge.update({status:req.body.approve?'APPROVED':'REJECTED',approvedBy:req.user.id});if(ride.status==='COMPLETED')await recalculate(ride);await audit(req,'CHARGE_REVIEW','RideCharge',charge.id);res.json(charge)});
-export const redispatch =wrap(async(req,res)=>{const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip missing');branchGuard(req,ride.branchId);await dispatch(ride.id);res.json(await Ride.findByPk(ride.id))});
+export const charges=wrap(async(req,res)=>{
+ const id=positive(req.params.id);const amount=decimalAmount(req.body.amount);const type=req.body.type;
+ if(!['DRIVER_BETA','TOLL','PARKING','FOOD','HILL','WAITING','EXTRA_KM','OTHER','PERMIT','EXTRA_HOUR','EMPTY_PICKUP'].includes(type))fail(400,'Invalid charge type');
+ if(Number(amount)>100000)fail(400,'Charge too large');
+ const charge=await sequelize.transaction(async transaction=>{
+  const ride=await Ride.findByPk(id,{transaction,lock:transaction.LOCK.UPDATE});await assertRead(req,ride);
+  if(!await isAssigned(ride,req.user)&&!['ADMIN','SUPER_ADMIN'].includes(req.user.role))fail(403,'Not assigned');
+  if(ride.status!=='IN_PROGRESS'||ride.phase2SnapshotId)fail(409,'Use authorised financial adjustments after fare finalisation');
+  if(type==='WAITING'&&ride.service==='LOCAL'&&Number(ride.quote?.estimate?.pricingSnapshot?.waitingPerMinute)>0)fail(409,'Waiting is calculated from approved intervals; do not charge it twice');
+  const approved=['ADMIN','SUPER_ADMIN'].includes(req.user.role);
+  const row=await RideCharge.create({rideId:id,type,amount,note:String(req.body.note||'').slice(0,1000),createdBy:req.user.id,status:approved?'APPROVED':'PENDING',approvedBy:approved?req.user.id:null},{transaction});
+  await AuditLog.create({actorId:req.user.id,action:'CHARGE_ADDED',entity:'RideCharge',entityId:String(row.id),after:{rideId:id,type,amount,status:row.status},ip:req.ip},{transaction});return row;
+ });res.status(201).json(charge);
+});
+export const approveCharge=wrap(async(req,res)=>{
+ const row=await RideCharge.findByPk(positive(req.params.chargeId));if(!row)fail(404,'Charge missing');
+ const result=await sequelize.transaction(async transaction=>{
+  const ride=await Ride.findByPk(row.rideId,{transaction,lock:transaction.LOCK.UPDATE});if(!ride)fail(404,'Trip missing');branchGuard(req,ride.branchId);
+  if(ride.status!=='IN_PROGRESS'||ride.phase2SnapshotId)fail(409,'Use authorised financial adjustments after fare finalisation');
+  await row.reload({transaction,lock:transaction.LOCK.UPDATE});const before=row.status;
+  await row.update({status:req.body.approve?'APPROVED':'REJECTED',approvedBy:req.user.id},{transaction});
+  await AuditLog.create({actorId:req.user.id,action:'CHARGE_REVIEW',entity:'RideCharge',entityId:String(row.id),before:{status:before},after:{status:row.status},ip:req.ip},{transaction});return row;
+ });res.json(result);
+});
+export const redispatch =wrap(async(req,res)=>{const ride=await Ride.findByPk(positive(req.params.id));if(!ride)fail(404,'Trip missing');branchGuard(req,ride.branchId);await dispatch(ride.id,{retry:true});res.json(await Ride.findByPk(ride.id))});

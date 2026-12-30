@@ -1,3 +1,4 @@
+import {quoteFinance,prepareTariff} from '../finance/service.js';
 import { registrationOnlyUser } from './registrationToastPolicy.js';
 import { QueryTypes } from 'sequelize';
 import { sequelize, User } from '../models/index.js';
@@ -98,7 +99,7 @@ export async function visibleOffers(customer,context){
   }
   return result;
 }
-export async function priceRewards(customer,body,result,t){
+async function tariffRewards(customer,body,result,t){
   const codes=body.couponCodes??[], points=body.rewardPoints??0;
   if(!Array.isArray(codes)||codes.length>3||!Number.isSafeInteger(points)||points<0)fail(400,'Invalid promotion selection');
   if((codes.length||points)&&(!enabled()||!customer))fail(422,'Promotions are unavailable');
@@ -193,3 +194,5 @@ export async function syncRideRewards(ride,net,t){
     reference:'earn:'+ride.id+':'+(latest?.id||0)},t);
   if(points>0||latest?.kind==='EARN')await repayDebt(customer,'ride:'+ride.id+':'+(latest?.id||0),t);
 }
+
+export async function priceRewards(customer,body,result,t,financeContext,request){const context=await prepareTariff(result,t,financeContext);await tariffRewards(customer,body,result,t);if(body.__internalFinanceContext!==undefined)throw Object.assign(new Error('Invalid financial input'),{status:400});return quoteFinance(request||{user:{id:customer,role:customer?'CUSTOMER':'ADMIN'}},body,result,t,context);}

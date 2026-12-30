@@ -1,3 +1,7 @@
+import {boundaryPickup,contains} from '../phase1/boundaryPickup.js';
+import {applicableVersion} from '../business/service.js';
+import {sequelize} from '../models/index.js';
+import {minor,decimal,fareProduct} from '../finance/engine.js';
 import { validateDriverRentVehicle } from './driverRentCatalog.js';
 import { Branch, PricingRule, LocalPackage, OutstationPlan } from "../models/index.js";
 import { fail, positive } from "../utils/http.js";
@@ -34,7 +38,7 @@ async function buildQuote(req,body){
  if (['DRIVER_RENT','VALET'].includes(service) && (!Number.isFinite(hours) || hours<=0 || hours>168))
     fail(400,'Choose a service duration greater than zero and up to 168 hours');
  if(!validPoint(pickup)||typeof pickup.lat!=='number'||typeof pickup.lng!=='number')fail(400,'Pickup coordinates required');
- if(branch.polygon?.length>=3&&!insidePolygon(pickup,branch.polygon)&&!['OUTSTATION','DRIVER_RENT','VALET'].includes(service))fail(422,'Pickup is outside this branch local boundary');
+ if(process.env.PHASE1_BOUNDARY_PICKUP_ENABLED!=='true'&&branch.polygon?.length>=3&&!insidePolygon(pickup,branch.polygon)&&!['OUTSTATION','DRIVER_RENT','VALET'].includes(service))fail(422,'Pickup is outside this branch local boundary');
  let route={distanceKm:0,durationMinutes:0,routePoints:[],overviewPolyline:null};
  if(!open && ['LOCAL','LOCAL_PACKAGE','OUTSTATION'].includes(service)){
   if(!validPoint(dropoff))fail(400,'Drop location required');
@@ -70,6 +74,7 @@ async function buildQuote(req,body){
    formula:'Open destination minimum. Verified passenger kilometres and time determine the final fare.',
    openDestination:tariff,pricingSnapshot:config,branchBoundarySnapshot:branch.polygon}};
  }
+ const boundary=process.env.PHASE1_BOUNDARY_PICKUP_ENABLED==='true'&&['LOCAL','LOCAL_PACKAGE','OUTSTATION'].includes(service)?await boundaryPickup({branch,pickup}):null;
  const outstationConfig=service==='OUTSTATION'?config:null;
  const outsideEndpoint = branch.polygon?.length >= 3 && dropoff &&
    [dropoff,...stops].some(point => !insidePolygon(point,branch.polygon));
@@ -80,6 +85,7 @@ async function buildQuote(req,body){
  if (service==='OUTSTATION' || estimate.service==='OUTSTATION') {
   const mode = service==='OUTSTATION'?tripMode:'ONE_WAY';
   depotDistance=await quoteDepotJourney({branch,pickup,dropoff,tripMode:mode,outboundRoute:route});
+  if(boundary){depotDistance.emptyPickupKm=boundary.chargeableKm;depotDistance.billableKm=Number((boundary.chargeableKm+Number(depotDistance.passengerKm)+Number(depotDistance.emptyReturnKm)).toFixed(2));depotDistance.boundaryPickup=boundary;}
   const outCfg = outstationConfig || await getConfig(branch.id,'OUTSTATION',vehicleType||'ALL');
   if (!outCfg) fail(422,'Outstation pricing has not been configured.','PRICING_UNAVAILABLE');
   // Capture active tariffs at booking time. Final settlement can select another
@@ -97,6 +103,8 @@ async function buildQuote(req,body){
   if (service!=='OUTSTATION') replacement.convertedFrom=service;
   estimate=replacement;
  }
+ if(boundary){estimate.boundaryPickup=boundary;estimate.branchBoundarySnapshot=branch.polygon;
+  if(!estimate.depotDistance&&boundary.chargeableKm>0){const v=await applicableVersion(sequelize);if(v?.config?.emptyPickupRate==null)fail(409,'Configure boundary empty pickup rate');const charge=fareProduct(v.config.emptyPickupRate,boundary.chargeableKm);estimate.components.emptyPickup=charge;estimate.total=Number(decimal(minor(estimate.total)+minor(charge)));}}
  return{branchId:branch.id,route,estimate,stops};
 }
 export { getConfig,buildQuote };

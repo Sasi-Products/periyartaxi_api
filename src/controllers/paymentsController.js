@@ -2,12 +2,13 @@ import { registrationOnlyUser } from '../services/registrationToastPolicy.js';
 import { syncRideRewards, lockCustomer, enabled as rewardsEnabled } from "../services/rewards.js";
 import crypto from "crypto";
 import Razorpay from "razorpay";
-import { Ride, Payment, User, sequelize } from "../models/index.js";
+import { Ride, Payment, User, UpiPaymentAttempt, sequelize } from "../models/index.js";
 import { wrap, fail, positive } from "../utils/http.js";
 import { recalculate } from "../services/rideFinance.js";
 import { branchGuard } from "../middleware/auth.js";
 import { paise, rupees } from '../services/paise.js';
 import { atomic as walletTransaction, releaseRide, requestKey } from '../services/walletLedger.js';
+import {Op} from "sequelize";
 import { audit } from "../services/audit.js";
 
 function ensureDepotReturnResolved(ride,settlement){if(settlement.depotDistance?.status==='REQUIRES_RETURN_ROUTE_REVIEW')fail(409,'Cannot settle trip: Google return route from actual drop to depot must be reviewed first');}
@@ -22,6 +23,7 @@ export function assertNewRazorpayOrdersEnabled(env=process.env){
 async function allowRide(req,ride){if(!ride)fail(404,'Trip missing');if(req.user.role==='CUSTOMER'&&ride.customerId!==req.user.id)fail(403,'Not your trip');if(req.user.role==='ADMIN')branchGuard(req,ride.branchId);if(req.user.role==='DRIVER'&&ride.assignedDriverId!==req.user.id)fail(403,'Not your trip')}
 export const list =wrap(async(req,res)=>{const where={};if(req.query.rideId){const ride=await Ride.findByPk(positive(req.query.rideId));await allowRide(req,ride);where.rideId=ride.id;}else if(req.user.role==='CUSTOMER'){const rides=await Ride.findAll({where:{customerId:req.user.id},attributes:['id']});where.rideId=rides.map(x=>x.id)}else if(req.user.role==='DRIVER')where.collectedBy=req.user.id;else if(req.user.role==='ADMIN'){const rides=await Ride.findAll({where:{branchId:req.user.branchId},attributes:['id']});where.rideId=rides.map(x=>x.id)}
  res.json(await Payment.findAll({where,order:[['id','DESC']],limit:500}))});
+const assertNoOpenUpi=async(ride,transaction)=>{if(await UpiPaymentAttempt.count({where:{rideId:ride.id,status:{[Op.notIn]:["PAYMENT_EXPIRED","REFUNDED","VERIFIED_PAID"]}},transaction}))fail(409,"Reconcile the open UPI payment before collecting another payment");};
 const lockRide=(id,transaction)=>Ride.findByPk(id,{transaction,lock:transaction.LOCK.UPDATE});
 export const cash=wrap(async(req,res)=>{
  const amount=paise(req.body.amount);
@@ -39,6 +41,7 @@ export const cash=wrap(async(req,res)=>{
      }
    }
    if(ride.status!=='COMPLETED')fail(409,'Finish the trip before collecting cash');
+   await assertNoOpenUpi(ride,transaction);
    if(await Payment.count({where:{rideId:ride.id,method:'RAZORPAY',status:'CREATED'},transaction}))
      fail(409,'Reconcile the open Razorpay payment before collecting cash','PAYMENT_PENDING');
    const totals=await recalculate(ride,transaction);
@@ -59,7 +62,9 @@ export const createOrder=wrap(async(req,res)=>{
  const payment=await sequelize.transaction({isolationLevel:'READ COMMITTED'},async transaction=>{
    const ride=await lockRide(positive(req.params.rideId),transaction);
    await allowRide(req,ride);
+   if(['ATTACHED','ACTING'].includes(ride.businessModel))fail(409,'Pay the assigned driver exactly the invoice total; company gateway collection is not permitted for this trip');
    if(ride.status!=='COMPLETED')fail(409,'Trip must finish before payment');
+   await assertNoOpenUpi(ride,transaction);
    const totals=await recalculate(ride,transaction);
    ensureDepotReturnResolved(ride,totals);
    const amount=paise(totals.outstanding);

@@ -1,0 +1,779 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Periyar Taxi incremental Phase 1 API (partial master scope)",
+    "version": "2026.12.26"
+  },
+  "servers": [
+    {
+      "url": "/api/phase1"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "paths": {
+    "/payments/capabilities": {
+      "get": {
+        "summary": "Runtime capabilities",
+        "operationId": "get_payments_capabilities",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        }
+      }
+    },
+    "/payments/destinations": {
+      "get": {
+        "summary": "Verified recipient history",
+        "operationId": "get_payments_destinations",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        }
+      },
+      "post": {
+        "summary": "Record independently verified UPI",
+        "operationId": "post_payments_destinations",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        }
+      }
+    },
+    "/payments/trips/{id}/attempts": {
+      "get": {
+        "summary": "Trip payment history",
+        "operationId": "get_payments_trips_id_attempts",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Initiate backend-priced UPI attempt",
+        "operationId": "post_payments_trips_id_attempts",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}": {
+      "get": {
+        "summary": "Attempt and status history",
+        "operationId": "get_payments_attempts_id",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}/qr": {
+      "get": {
+        "summary": "Authenticated dynamic QR SVG",
+        "operationId": "get_payments_attempts_id_qr",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}/evidence": {
+      "post": {
+        "summary": "Upload untrusted screenshot/OCR evidence",
+        "operationId": "post_payments_attempts_id_evidence",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "screenshot",
+                  "utr"
+                ],
+                "properties": {
+                  "screenshot": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "utr": {
+                    "type": "string"
+                  },
+                  "ocrText": {
+                    "type": "string",
+                    "maxLength": 30000
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Evidence review metadata",
+        "operationId": "get_payments_attempts_id_evidence",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/evidence/{id}/file": {
+      "get": {
+        "summary": "Protected screenshot",
+        "operationId": "get_payments_evidence_id_file",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}/driver-confirm": {
+      "post": {
+        "summary": "Driver reports receipt, pending audit",
+        "operationId": "post_payments_attempts_id_driver-confirm",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}/reconcile": {
+      "post": {
+        "summary": "Independent manual bank reconciliation",
+        "operationId": "post_payments_attempts_id_reconcile",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}/refund": {
+      "post": {
+        "summary": "Request full refund review",
+        "operationId": "post_payments_attempts_id_refund",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/attempts/{id}/refund-reconciled": {
+      "post": {
+        "summary": "Record independently reconciled full refund",
+        "operationId": "post_payments_attempts_id_refund-reconciled",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/exceptions": {
+      "get": {
+        "summary": "Paginated exception queue",
+        "operationId": "get_payments_exceptions",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        }
+      }
+    },
+    "/payments/exceptions/process": {
+      "post": {
+        "summary": "Process due exceptions",
+        "operationId": "post_payments_exceptions_process",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        }
+      }
+    },
+    "/payments/exceptions/{id}": {
+      "patch": {
+        "summary": "Assign/review/resolve exception",
+        "operationId": "patch_payments_exceptions_id",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/payments/bank-feed": {
+      "post": {
+        "summary": "Disabled official bank adapter",
+        "operationId": "post_payments_bank-feed",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        }
+      }
+    },
+    "/work/drivers/{id}": {
+      "get": {
+        "summary": "Company work history",
+        "operationId": "get_work_drivers_id",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Effective-dated company work version",
+        "operationId": "post_work_drivers_id",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/work/attendance/{id}/approve": {
+      "post": {
+        "summary": "Approve completed company attendance",
+        "operationId": "post_work_attendance_id_approve",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/work/payroll/{id}/slip": {
+      "get": {
+        "summary": "Company salary slip JSON",
+        "operationId": "get_work_payroll_id_slip",
+        "responses": {
+          "200": {
+            "description": "Successful response; exact JSON contract in API.md"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Role or ownership denied"
+          },
+          "409": {
+            "description": "Conflict or independent review required"
+          },
+          "422": {
+            "description": "Validation failure"
+          },
+          "503": {
+            "description": "Feature or external service unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

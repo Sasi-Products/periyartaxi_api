@@ -3,6 +3,7 @@ const { Model, DataTypes } = _pkg_sequelize;
 class Assignment extends Model {}
 export default (sequelize) => {
  Assignment.init({
+  attachedOwnerId: DataTypes.INTEGER,
   driverId: {type: DataTypes.INTEGER.UNSIGNED,allowNull:false},
   vehicleId: {type: DataTypes.INTEGER.UNSIGNED,allowNull:false},
   branchId: {type: DataTypes.INTEGER.UNSIGNED,allowNull:false},

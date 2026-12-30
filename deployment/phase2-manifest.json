@@ -1,0 +1,73 @@
+{
+  "project": "backend",
+  "status": "PARTIALLY_COMPLETED",
+  "baseline": "Periyar_Taxi_Backend(10).zip",
+  "baselineSha256": "4ba89ef84063a1c1a4cbec706a59d6241a2262d332f5597a5bd328bc6e8f1897",
+  "files": {
+    "src/phase2/operationsPolicy.js": {
+      "kind": "new",
+      "before": null,
+      "sha256": "7dd3cddd41a83f5f1aa6089b2ebd4d8f84f272f98c8eb1095655f82fc3ae3985"
+    },
+    "src/phase2/operationsRoutes.js": {
+      "kind": "new",
+      "before": null,
+      "sha256": "8a1017802f4550b4099ad920f3fcff6acde8c4ce5a2e7d9a6de8c02fdbb2d32b"
+    },
+    "src/index.js": {
+      "kind": "modified",
+      "before": "21910423fd393826d5e7ee6b371c27b9bbf85210868dd914cb56b93d353353fc",
+      "sha256": "0373c21bf3e168345fdcc69fad43d65e2501d038461c874b1fe46c5dd24a0732"
+    },
+    "src/controllers/attendanceController.js": {
+      "kind": "modified",
+      "before": "2369fa3f4d8bc97ed32b9fc5b90d4d2284f433499e22b959bd81d27536fc94f0",
+      "sha256": "d7605e186efc0b9f758c32cfef34dea22d9b6e3383897258f0eb52f9bb397f86"
+    },
+    "tests/phase2Operations.test.js": {
+      "kind": "new",
+      "before": null,
+      "sha256": "45d4118495d061b99ee4da51d377b60d9b6cf1d52fec4ba1a8bad8748afa9ef3"
+    },
+    "src/phase1/workRoutes.js": {
+      "kind": "modified",
+      "before": "47a5c3c78210368e96f59a7b144b0d8edf3f3f6e9e4a8cb7525df713ac32eecc",
+      "sha256": "905981beeab5f9c380c3b1e7d4634175e826ce710d3a88521b05f9b427bf4497"
+    },
+    "src/phase1/paymentRoutes.js": {
+      "kind": "modified",
+      "before": "4f638ab76b4de8b13a7d65a24710647b1fbb79d9fd4cc6ed42c6f0d6811c7a0e",
+      "sha256": "9d49fccc9d19e15174da6370dff2d3a0ea35e9bb832469c18b7e84a07556bbe8"
+    },
+    "src/business/routes.js": {
+      "kind": "modified",
+      "before": "46d7a5e579a646d84eeeddee9ecb74e2d7a5e46c61c11de64adf085a18227708",
+      "sha256": "fe7210b0ef080d3724fff93af0eea13af795f9264503dade3d34580581252540"
+    },
+    "scripts/phase2/operations-schema.json": {
+      "kind": "new",
+      "before": null,
+      "sha256": "fa29e3c67d77e55b3f4ad14058fd3b45bade5d143046cf52a9953f36a7c0197d"
+    },
+    "scripts/phase2/verifyOperations.js": {
+      "kind": "new",
+      "before": null,
+      "sha256": "67a3591de3cc63e8bc0dc654914cb30fc4ddde04653feb6d2aad1d65f32aefe2"
+    },
+    "scripts/phase2/backupDatabase.js": {
+      "kind": "new",
+      "before": null,
+      "sha256": "fc29c923ab80bd94d98243210614086da19fd91d63f134210324ad5e239a9cc8"
+    },
+    "deployment/apply_phase2.py": {
+      "kind": "new",
+      "before": null,
+      "sha256": "f7bf42543930f34b8cb1f05bce6b37e8ece0034f2fd2c02a69e8bb6a2403383f"
+    }
+  },
+  "deletedFiles": [],
+  "renamedFiles": [],
+  "dependencyChanges": [],
+  "configurationAdditions": [],
+  "databaseChangesRequired": false
+}

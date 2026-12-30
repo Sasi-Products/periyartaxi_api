@@ -13,7 +13,11 @@
     "db:migrate-driver": "node scripts/preflight.js && node scripts/migrateDriverOnboarding.js",
     "db:migrate-fleet": "node scripts/preflight.js && node scripts/migrateFleet.js",
     "db:migrate-trip-timing": "node scripts/preflight.js && node scripts/migrateTripTiming.js",
-    "db:migrate-operations": "node scripts/preflight.js && node scripts/migrateOperations2026.js"
+    "db:migrate-operations": "node scripts/preflight.js && node scripts/migrateOperations2026.js",
+    "db:migrate-phase1": "node scripts/phase1/migrate.js",
+    "test:phase1": "node --test tests/businessPhase1*.test.js",
+    "db:migrate-phase2": "node scripts/phase2/migrate.js",
+    "test:phase2": "node --test tests/financePhase2*.test.js"
   },
   "engines": {
     "node": ">=22.16.0"
@@ -28,6 +32,7 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
     "mysql2": "^3.12.0",
+    "qrcode": "1.5.4",
     "razorpay": "^2.9.6",
     "sequelize": "^6.37.7",
     "socket.io": "^4.8.1",

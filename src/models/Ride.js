@@ -1,11 +1,15 @@
+import {redactFinancialData} from '../finance/redaction.js';
 import _pkg_sequelize from "sequelize";
 const { Model, DataTypes } = _pkg_sequelize;
 class Ride extends Model {
   toJSON() {
     const data = super.toJSON();
+    if(data.quote?.estimate){delete data.quote.estimate.financialContext;}
+    delete data.financialSnapshot;
+    delete data.financialSettingsVersionId;
     delete data.bookingRequestKey;
     delete data.bookingRequestHash;
-    return data;
+    return redactFinancialData(data);
   }
 }
 const pointField = (name, allowNull = true) => ({
@@ -23,6 +27,14 @@ const jsonValue = name => ({
 });
 export default (sequelize) => {
  Ride.init({
+  businessModel: {type:DataTypes.STRING(32),allowNull:false,defaultValue:'REVIEW_REQUIRED'},
+  bookingSource: DataTypes.STRING(40),
+  paymentRecipient: DataTypes.STRING(16),
+  walletDeductionRequired: DataTypes.BOOLEAN,
+  attachedOwnerId: DataTypes.INTEGER,
+  financialSettingsVersionId: DataTypes.INTEGER,
+  financialSnapshot: pointField('financialSnapshot'),
+  phase2SnapshotId: DataTypes.INTEGER,
   branchId: {type: DataTypes.INTEGER.UNSIGNED,allowNull:false},
   customerId: DataTypes.INTEGER.UNSIGNED,
   guestName: DataTypes.STRING(140),

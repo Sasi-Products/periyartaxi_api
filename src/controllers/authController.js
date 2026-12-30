@@ -25,7 +25,9 @@ const otpHashScope = staging => staging
   ? { [Op.like]: `${STAGING_HASH_PREFIX}%` }
   : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }, { [Op.notLike]: `${REGISTRATION_HASH_PREFIX}%` }, { [Op.notLike]: `${SUPPORT_LOGIN_PREFIX}%` }] };
 function otpTestMode() {
-  const staging = stagingOtpEnabled();
+  const local = process.env.CUSTOMER_OTP_DELIVERY === 'local_console';
+  if (local && !(process.env.NODE_ENV === 'development' && process.env.OTP_DEV_MODE === 'true' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_NAME === 'periyar_taxi_updated')) fail(503, 'Local console OTP unavailable');
+  const staging = local || stagingOtpEnabled();
   if (stagingOtpRequested() && !staging) fail(503, 'Test OTP is unavailable on this server.', 'STAGING_OTP_DISABLED');
   return staging;
 }
@@ -52,7 +54,10 @@ export const otpRequest = wrap(async (req,res) => {
   const record = await Otp.create({mobile:m,codeHash:staging ? STAGING_HASH_PREFIX+hash : hash,expiresAt:new Date(Date.now()+ttl*1000)});
   res.set('Cache-Control','no-store');
   if (staging) {
-    res.json({message:'Private test OTP generated',expiresInSeconds:ttl,devOtp:code});
+    if (process.env.CUSTOMER_OTP_DELIVERY === 'local_console') {
+      console.log('[LOCAL CUSTOMER OTP]', m, code);
+      res.json({message:'Local test OTP generated',expiresInSeconds:ttl});
+    } else res.json({message:'Private test OTP generated',expiresInSeconds:ttl,devOtp:code});
     return;
   }
   try { await sendSms(m,code); } catch(e) { await record.destroy(); fail(503,'SMS delivery unavailable; configure provider'); }

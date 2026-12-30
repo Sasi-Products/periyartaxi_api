@@ -1,0 +1,22 @@
+import {validPoint,insidePolygon} from '../utils/geo.js';
+import {getRoute} from '../services/googleMaps.js';
+import {reject} from './paymentPolicy.js';
+const eps=1e-10;
+const p=v=>({lat:Number(v.lat),lng:Number(v.lng)});
+const at=(a,b,t)=>({lat:Number(a.lat)+(Number(b.lat)-Number(a.lat))*t,lng:Number(a.lng)+(Number(b.lng)-Number(a.lng))*t});
+const cross=(ax,ay,bx,by)=>ax*by-ay*bx;
+function onSegment(p,a,b){const dx=b.lng-a.lng,dy=b.lat-a.lat;if(Math.abs(cross(p.lng-a.lng,p.lat-a.lat,dx,dy))>eps)return false;return p.lng>=Math.min(a.lng,b.lng)-eps&&p.lng<=Math.max(a.lng,b.lng)+eps&&p.lat>=Math.min(a.lat,b.lat)-eps&&p.lat<=Math.max(a.lat,b.lat)+eps;}
+export function contains(point,polygon){if(!validPoint(point))reject('Invalid pickup coordinates',400);const q=p(point);return polygon.some((a,i)=>onSegment(q,p(a),p(polygon[(i+1)%polygon.length])))||insidePolygon(q,polygon);}
+function intersections(a,b,polygon){const rx=b.lng-a.lng,ry=b.lat-a.lat;const ts=[];for(let i=0;i<polygon.length;i++){const c=p(polygon[i]),d=p(polygon[(i+1)%polygon.length]);const sx=d.lng-c.lng,sy=d.lat-c.lat,det=cross(rx,ry,sx,sy);if(Math.abs(det)<eps)continue;const t=cross(c.lng-a.lng,c.lat-a.lat,sx,sy)/det,u=cross(c.lng-a.lng,c.lat-a.lat,rx,ry)/det;if(t>=-eps&&t<=1+eps&&u>=-eps&&u<=1+eps)ts.push(Math.max(0,Math.min(1,t)));}return [...new Set(ts.map(t=>Number(t.toFixed(12))))].sort((a,b)=>a-b);}
+export function validatePolygon(polygon){if(!Array.isArray(polygon)||polygon.length<3||polygon.some(q=>!validPoint(q)))reject('Valid branch polygon required for boundary pickup',409);let area=0;for(let i=0;i<polygon.length;i++){const a=p(polygon[i]),b=p(polygon[(i+1)%polygon.length]);area+=a.lng*b.lat-b.lng*a.lat;}if(Math.abs(area)<eps)reject('Degenerate branch polygon',409);for(let i=0;i<polygon.length;i++)for(let j=i+2;j<polygon.length;j++){if(i===0&&j===polygon.length-1)continue;const a=p(polygon[i]),b=p(polygon[(i+1)%polygon.length]),c=p(polygon[j]),d=p(polygon[(j+1)%polygon.length]);if(intersections(a,b,[c,d,c]).some(t=>t>eps&&t<1-eps))reject('Self-intersecting branch polygon requires correction',409);}return polygon;}
+export function lastOutbound(points,polygon){if(!Array.isArray(points)||points.length<2||points.some(q=>!validPoint(q)))reject('Road geometry unavailable; manual review required',503);let result=null;for(let i=0;i<points.length-1;i++){const a=p(points[i]),b=p(points[i+1]),ts=intersections(a,b,polygon);for(const t of ts){const before=t>eps?at(a,b,Math.max(0,t-1e-7)):p(points[Math.max(0,i-1)]);const after=t<1-eps?at(a,b,Math.min(1,t+1e-7)):p(points[Math.min(points.length-1,i+2)]);if(contains(before,polygon)&&!contains(after,polygon))result=at(a,b,t);}}return result;}
+export function selectBranch(branches,pickup,requestedId){const active=branches.filter(b=>b.active).sort((a,b)=>Number(a.id)-Number(b.id));if(requestedId!=null){const b=active.find(b=>Number(b.id)===Number(requestedId));if(!b)reject('Requested branch unavailable',409);return b;}const inside=active.filter(b=>{validatePolygon(b.polygon);return contains(pickup,b.polygon);});if(inside.length)return inside[0];reject('Outside pickup requires an explicitly selected authorised branch',409);}
+export async function boundaryPickup({branch,pickup,routeFn=getRoute}){
+ const polygon=validatePolygon(branch.polygon);if(!validPoint(pickup))reject('Invalid pickup coordinates',400);
+ if(contains(pickup,polygon))return {mode:'BOUNDARY_ROAD_V1',branchId:branch.id,chargeableKm:0,crossing:null,source:'INSIDE_OR_EDGE'};
+ const origin={lat:branch.depotLat??branch.centerLat,lng:branch.depotLng??branch.centerLng};if(!validPoint(origin)||!contains(origin,polygon))reject('Branch route origin must be configured inside its polygon',409);
+ const route=await routeFn(origin,pickup);let crossing=lastOutbound(route.routePoints,polygon);if(!crossing)reject('No outbound road-boundary crossing; manual route review required',409);
+ // Ask Google for actual road distance from the last outbound crossing, never aerial distance.
+ for(let retry=0;retry<4;retry++){const tail=await routeFn(crossing,pickup);if(!Number.isFinite(tail.distanceKm)||tail.distanceKm<0)reject('Invalid road distance',503);const later=lastOutbound(tail.routePoints,polygon);if(later&&Math.abs(later.lat-crossing.lat)+Math.abs(later.lng-crossing.lng)>1e-5){crossing=later;continue;}return {mode:'BOUNDARY_ROAD_V1',branchId:branch.id,chargeableKm:tail.distanceKm,crossing,source:'GOOGLE_ROUTES',polygonSnapshot:polygon};}
+ reject('Road snapping repeatedly re-entered the boundary; manual review required',409);
+}

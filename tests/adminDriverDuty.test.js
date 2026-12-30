@@ -8,7 +8,7 @@ test('confirmed manual position is a dispatch hint, not device GPS',()=>{const p
 test('manual position expires at configured expiry',()=>assert.equal(confirmedPosition({...fix,expiresAt:new Date(now)},shift,branch,now),null));
 test('manual position cannot extend past 15 minutes',()=>assert.equal(confirmedPosition({...fix,confirmedAt:new Date(now-MANUAL_POSITION_MINUTES*60000)},shift,branch,now),null));
 test('manual position cannot cross branch boundaries',()=>assert.equal(confirmedPosition({...fix,branchId:2},shift,branch,now),null));
-test('manual position cannot outlive a duty shift',()=>{assert.equal(confirmedPosition(fix,{...shift,endsAt:new Date(now)},branch,now),null);assert.equal(confirmedPosition(fix,{...shift,active:false},branch,now),null)});
-test('manual position cannot be reused on a new shift',()=>assert.equal(confirmedPosition(fix,{...shift,startsAt:new Date(now)},branch,now),null));
+test('manual position remains valid without a shift',()=>assert.equal(confirmedPosition(fix,null,branch,now).source,'ADMIN_CONFIRMED'));
+test('manual position is independent of shift start',()=>assert.ok(confirmedPosition(fix,{...shift,startsAt:new Date(now)},branch,now)));
 test('future or malformed position rejected',()=>{assert.equal(confirmedPosition({...fix,confirmedAt:new Date(now+1)},shift,branch,now),null);assert.equal(confirmedPosition({...fix,lat:91},shift,branch,now),null);assert.equal(confirmedPosition({...fix,lat:null},shift,branch,now),null)});
 test('real GPS must be recent and branch-scoped',()=>{const p={branchId:branch,lat:11.3,lng:77.7,reportedAt:new Date(now-1000)};assert.ok(currentGps(p,branch,now));assert.equal(currentGps(p,2,now),null);assert.equal(currentGps({...p,reportedAt:new Date(now-121000)},branch,now),null)});

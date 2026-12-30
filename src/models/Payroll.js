@@ -3,6 +3,8 @@ const { Model, DataTypes } = _pkg_sequelize;
 class Payroll extends Model {}
 export default (sequelize) => {
  Payroll.init({
+  calculationSnapshot: {type:DataTypes.JSON,get(){const v=this.getDataValue('calculationSnapshot');return typeof v==='string'?JSON.parse(v):v;}},
+  overtimeMinutes: DataTypes.INTEGER,
   userId: {type:DataTypes.INTEGER.UNSIGNED,allowNull:false},
   branchId: DataTypes.INTEGER.UNSIGNED,
   period: {type:DataTypes.STRING(12),allowNull:false},

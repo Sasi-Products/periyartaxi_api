@@ -1,3 +1,4 @@
+import {fareProduct,minor,decimal} from '../finance/engine.js';
 import { money, fail, num } from "../utils/http.js";
 import { kmOutsideRoute } from "../utils/geo.js";
 
@@ -34,14 +35,14 @@ function quoteFare(input){
  }
  let baseFare=0,extraKmFare=0,extraHourFare=0,boundaryCharge=0,formula='',billedKm=distanceKm;
  if(service==='LOCAL'){
-   baseFare=Number(cfg.baseFare);extraKmFare=Math.max(0,distanceKm-cfg.baseKm)*cfg.extraKm;
+   baseFare=Number(cfg.baseFare);extraKmFare=fareProduct(cfg.extraKm,Math.max(0,distanceKm-cfg.baseKm));
    boundaryCharge=outsideKm>0&&outsideKm<=cfg.graceKm?Number(cfg.boundaryFee):0;
    formula=`${cfg.baseKm} km base + ${cfg.extraKm}/extra km`;
  }else if(service==='LOCAL_PACKAGE'){
    if(!packageData)fail(400,'Choose a local package');
    const p=packageData;baseFare=nonneg(p.baseFare,'package baseFare');
-   extraKmFare=Math.max(0,distanceKm-num(p.kms,'package kms'))*nonneg(p.extraKm,'package extraKm');
-   extraHourFare=Math.max(0,h-num(p.hours,'package hours'))*nonneg(p.extraHour,'package extraHour');
+   extraKmFare=fareProduct(nonneg(p.extraKm,'package extraKm'),Math.max(0,distanceKm-num(p.kms,'package kms')));
+   extraHourFare=fareProduct(nonneg(p.extraHour,'package extraHour'),Math.max(0,h-num(p.hours,'package hours')));
    boundaryCharge=outsideKm>0&&outsideKm<=cfg.graceKm?Number(cfg.boundaryFee):0;
    formula=`${p.hours} hrs / ${p.kms} km package`;
  }else if(service==='OUTSTATION'){
@@ -53,27 +54,27 @@ function quoteFare(input){
      // Package rates apply to actual total depot-to-depot kilometres, not a multiplier.
      const plan=outstationPlan;
      baseFare=nonneg(plan.baseFare,'outstation plan base fare');
-     extraKmFare=Math.max(0,billedKm-nonneg(plan.includedKm,'outstation plan included km'))*nonneg(plan.extraKm,'outstation plan extra km');
-     extraHourFare=Math.max(0,h-nonneg(plan.includedHours,'outstation plan included hours'))*nonneg(plan.extraHour,'outstation plan extra hour');
+     extraKmFare=fareProduct(nonneg(plan.extraKm,'outstation plan extra km'),Math.max(0,billedKm-nonneg(plan.includedKm,'outstation plan included km')));
+     extraHourFare=fareProduct(nonneg(plan.extraHour,'outstation plan extra hour'),Math.max(0,h-nonneg(plan.includedHours,'outstation plan included hours')));
      formula=`${plan.name}: ${billedKm.toFixed(2)} depot-to-depot km; ${plan.includedKm} km / ${plan.includedHours} h included`;
    } else {
-     if(billedKm<cfg.shortThresholdKm){baseFare=cfg.minFare;extraKmFare=Math.max(0,billedKm-cfg.includedKm)*cfg.shortPerKm;}
-     else{baseFare=billedKm*cfg.longPerKm;}
+     if(billedKm<cfg.shortThresholdKm){baseFare=cfg.minFare;extraKmFare=fareProduct(cfg.shortPerKm,Math.max(0,billedKm-cfg.includedKm));}
+     else{baseFare=fareProduct(cfg.longPerKm,billedKm);}
      const short=billedKm<cfg.shortThresholdKm;
      const includedHours=short?cfg.shortIncludedHours:cfg.longIncludedHours;
-     extraHourFare=Math.max(0,h-includedHours)*(short?cfg.shortExtraHour:cfg.longExtraHour);
+     extraHourFare=fareProduct(short?cfg.shortExtraHour:cfg.longExtraHour,Math.max(0,h-includedHours));
      formula=depotDistance?.mode==='DEPOT_TO_DEPOT_V1' ? `Depot → pickup + passenger journey + return to depot = ${billedKm.toFixed(2)} km (default band rate)` : `${tripMode} ${billedKm.toFixed(2)} billable km`;
    }
  }else if(service==='DRIVER_RENT'){
-   baseFare=cfg.minimumFare;extraHourFare=Math.max(0,h-cfg.minimumHours)*cfg.extraHour;
+   baseFare=cfg.minimumFare;extraHourFare=fareProduct(cfg.extraHour,Math.max(0,h-cfg.minimumHours));
    formula=`${cfg.minimumHours} hrs minimum; own vehicle`;
  }else if(service==='VALET'){
    if(cfg.perDriverBaseFare<=0)fail(422,'Configure valet pricing in Super Admin before quoting');
    const drivers=num(requiredDrivers,'requiredDrivers',1);if(!Number.isInteger(drivers)||drivers>cfg.maxDrivers)fail(400,'Invalid valet driver count');
-   baseFare=drivers*cfg.perDriverBaseFare;extraHourFare=drivers*Math.max(0,h-cfg.minimumHours)*cfg.extraHourPerDriver;
+   baseFare=fareProduct(cfg.perDriverBaseFare,drivers);extraHourFare=fareProduct(cfg.extraHourPerDriver,drivers*Math.max(0,h-cfg.minimumHours));
    formula=`${drivers} valet drivers`;
  }
  const components={baseFare:money(baseFare),extraKmFare:money(extraKmFare),extraHourFare:money(extraHourFare),boundaryCharge:money(boundaryCharge)};
- return{service,convertedFrom,tripMode,formula,distancePricingMode:depotDistance?.mode||distancePricingMode||null,depotDistance:depotDistance||null,distKm:distanceKm,billedKm:money(billedKm),hours:money(h),outsideKm:money(outsideKm),components,total:money(Object.values(components).reduce((a,b)=>a+b,0)),pricingSnapshot:cfg,packageSnapshot:packageData||null,outstationPlanSnapshot:outstationPlan||null};
+ return{service,convertedFrom,tripMode,formula,distancePricingMode:depotDistance?.mode||distancePricingMode||null,depotDistance:depotDistance||null,distKm:distanceKm,billedKm:money(billedKm),hours:money(h),outsideKm:money(outsideKm),components,total:Number(decimal(Object.values(components).reduce((a,b)=>a+minor(b),0n))),pricingSnapshot:cfg,packageSnapshot:packageData||null,outstationPlanSnapshot:outstationPlan||null};
 }
 export { quoteFare,validateConfig,DEFAULTS,SERVICES };

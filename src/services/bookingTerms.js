@@ -1,3 +1,4 @@
+import {fareProduct,minor as financialMinor,decimal as financialDecimal} from '../finance/engine.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { fail, money } from '../utils/http.js';
@@ -29,9 +30,9 @@ export function openTariff(config,strict=false) {
 }
 
 export function openFare(tariff,distanceKm=0,hours=0) {
-  const components={baseFare:tariff.minimumFare,extraKmFare:money(Math.max(0,distanceKm-tariff.includedKm)*tariff.extraKm),
-    extraHourFare:money(Math.max(0,hours-tariff.includedHours)*tariff.extraHour),boundaryCharge:0};
-  return {...components,total:money(components.baseFare+components.extraKmFare+components.extraHourFare)};
+  const components={baseFare:tariff.minimumFare,extraKmFare:fareProduct(tariff.extraKm,Math.max(0,distanceKm-tariff.includedKm)),
+    extraHourFare:fareProduct(tariff.extraHour,Math.max(0,hours-tariff.includedHours)),boundaryCharge:0};
+  return {...components,total:Number(financialDecimal(financialMinor(components.baseFare)+financialMinor(components.extraKmFare)+financialMinor(components.extraHourFare)))};
 }
 
 export function bookingSchedule(body) {
@@ -66,7 +67,7 @@ export function bookingKey(req) {
 function priced(result) {
   const {service,total,billedKm,pricingSnapshot,packageSnapshot,depotDistance,openDestination}=result.estimate;
   return digest({service,total,billedKm,pricingSnapshot,packageSnapshot,depotDistance,openDestination,
-    promotion:result.estimate.promotion,plan:result.estimate.outstationPlanScheduleSnapshot, boundary:result.estimate.branchBoundarySnapshot});
+    financialConfigVersion:result.estimate.financialContext?.configVersionId,invoice:result.estimate.invoice,promotion:result.estimate.promotion,plan:result.estimate.outstationPlanScheduleSnapshot, boundary:result.estimate.branchBoundarySnapshot});
 }
 export function issueQuote(userId,payload,result) {
   return jwt.sign({kind:'booking-quote',userId,body:digest(bookingPayload(payload)),price:priced(result)},

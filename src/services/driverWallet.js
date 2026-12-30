@@ -19,6 +19,8 @@ export async function change(w,available,pending,earned,transaction){
 }
 export async function creditTrip(ride,transaction){
  if(!enabled())return;
+ // Classified trips are direct-paid or company revenue. Phase 1 must not post legacy driver net earnings.
+ if(ride.businessModel&&ride.businessModel!=='REVIEW_REQUIRED')return;
  const {commission_bps:bps}=await requireWalletSettings(transaction);
  const links=await RideDriver.findAll({where:{rideId:ride.id,status:'ASSIGNED'},transaction,order:[['driverId','ASC']]});
  const ids=[...new Set(links.map(x=>x.driverId))];

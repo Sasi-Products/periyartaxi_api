@@ -88,3 +88,14 @@ import makeDriverPayoutRequest from './DriverPayoutRequest.js';
 export const DriverWallet=makeDriverWallet(sequelize);
 export const DriverWalletTransaction=makeDriverWalletTransaction(sequelize);
 export const DriverPayoutRequest=makeDriverPayoutRequest(sequelize);
+
+import {businessModels} from '../business/models.js';
+import {registerBusinessHooks} from '../business/service.js';
+export const {Owner:AttachedVehicleOwner,Version:BusinessFinancialSettingsVersion,History:DriverBusinessModelHistory}=businessModels(sequelize);
+registerBusinessHooks(sequelize);
+
+import {financeModels} from '../finance/models.js';
+export const {Snapshot:TripFinancialSnapshot,Obligation:TripWalletObligation,Adjustment:TripFinancialAdjustment}=financeModels(sequelize);
+
+import {phase1Models} from '../phase1/models.js';
+export const {Upi:VerifiedUpiDestination,Attempt:UpiPaymentAttempt,Evidence:UpiPaymentEvidence,Event:UpiPaymentStatusEvent,Exception:PaymentException,Work:CompanyDriverWorkVersion,Claim:UpiReferenceClaim}=phase1Models(sequelize);

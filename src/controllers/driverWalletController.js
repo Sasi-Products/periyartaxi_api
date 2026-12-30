@@ -1,3 +1,5 @@
+import {applicableVersion} from '../business/service.js';
+import {DriverProfile as BusinessDriverProfile} from '../models/index.js';
 import {notifyLocalized} from '../services/fcm.js';
 import {walletSettings,requireWalletSettings} from '../services/driverWalletSettings.js';
 import crypto from 'node:crypto';
@@ -29,10 +31,15 @@ export const wallet=wrap(async(req,res)=>{
  const rows=await Ledger.findAndCountAll({where,transaction,order:[['id','DESC']],limit:30,offset:(p-1)*30,attributes:{exclude:['providerPaymentId','providerOrderId']}});
  const saved=await Payout.findOne({where:{driverId:id},order:[['id','DESC']],transaction});
  const settings=await walletSettings(transaction);
- return {min_payout_amount:settings.min_payout_amount,commission_bps:settings.commission_bps,available_balance:w.availableBalance,pending_payout_balance:w.pendingPayoutBalance,total_earned:w.totalEarned,currency:'INR',today_earnings:await sum(day),week_earnings:await sum(week),month_earnings:await sum(month),saved_payout_method:mask(saved),transactions:rows.rows,total:rows.count,page:p};
+ const profile=await BusinessDriverProfile.findOne({where:{userId:id},transaction});
+ const version=await applicableVersion(sequelize,transaction);
+ const centralCommission=profile?.businessModel==='ATTACHED'?version?.config?.attachedCommissionPct:profile?.businessModel==='ACTING'?version?.config?.actingCommissionPct:null;
+ return {min_payout_amount:settings.min_payout_amount,commission_bps:centralCommission==null?null:paise(centralCommission),business_model:profile?.businessModel||'REVIEW_REQUIRED',wallet_eligible:['ATTACHED','ACTING'].includes(profile?.businessModel),available_balance:w.availableBalance,pending_payout_balance:w.pendingPayoutBalance,total_earned:w.totalEarned,currency:'INR',today_earnings:await sum(day),week_earnings:await sum(week),month_earnings:await sum(month),saved_payout_method:mask(saved),transactions:rows.rows,total:rows.count,page:p};
  });res.json(result);
 });
 export const deposit=wrap(async(req,res)=>{
+ const profile=await BusinessDriverProfile.findOne({where:{userId:req.user.id}});
+ if(!['ATTACHED','ACTING'].includes(profile?.businessModel))fail(422,'New wallet deposits require attached or acting driver classification');
  requireEnabled();const id=req.user.id,n=amount(req.body.amount),ref=key(req.body.requestKey);
  // Never mix synthetic credits with a real financial ledger.
  if(req.body.sandbox===true)fail(403,'Synthetic wallet credits are not supported in the financial ledger');
@@ -110,4 +117,28 @@ export const adjust=wrap(async(req,res)=>{
  const row=await Ledger.create({driverId:id,type,direction,amount:rupees(n),status:'COMPLETED',referenceId:ref,note},{transaction});
  await audit(req,'DRIVER_WALLET_ADJUST',id,{direction,amount:row.amount,note,reference:ref},transaction);return row;
  });res.json(result);
+});
+
+export const cashDeposit=wrap(async(req,res)=>{
+ requireEnabled();const id=req.params.driverId,n=amount(req.body.amount),receipt=text(req.body.receipt,100),note=text(req.body.note,300);
+ const ref='office-cash-'+crypto.createHash('sha256').update(receipt.toUpperCase()).digest('hex');
+ const result=await tx(async transaction=>{
+  const w=await lockWallet(id,transaction);
+  const profile=await BusinessDriverProfile.findOne({where:{userId:id},transaction});
+  if(!['ATTACHED','ACTING'].includes(profile?.businessModel))fail(422,'Only attached and acting drivers can fund this wallet');
+  const existing=await Ledger.findOne({where:{providerPaymentId:ref},transaction});
+  if(existing){if(Number(existing.driverId)!==Number(id)||paise(existing.amount)!==n)fail(409,'Receipt already recorded');return existing;}
+  await change(w,n,0,0,transaction);
+  const row=await Ledger.create({driverId:id,type:'DEPOSIT',direction:'CREDIT',amount:rupees(n),status:'COMPLETED',referenceId:ref,providerPaymentId:ref,note:'Office cash receipt '+receipt+' — '+note},{transaction});
+  await audit(req,'DRIVER_WALLET_OFFICE_CASH',id,{receipt,amount:row.amount,note},transaction);
+  return row;
+ });
+ res.json(result);
+});
+
+export const adminWalletSummary=wrap(async(req,res)=>{
+ const id=req.params.driverId,p=page(req);
+ const w=await DriverWallet.findByPk(id);
+ const rows=await Ledger.findAndCountAll({where:{driverId:id},order:[['id','DESC']],limit:30,offset:(p-1)*30});
+ res.json({available_balance:w?.availableBalance||'0.00',pending_payout_balance:w?.pendingPayoutBalance||'0.00',transactions:rows.rows,total:rows.count});
 });

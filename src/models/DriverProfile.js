@@ -6,6 +6,14 @@ class DriverProfile extends Model {}
 export default (sequelize) => {
  DriverProfile.init({
   preferredLanguage: {type: DataTypes.ENUM('en','ta','hi','te','kn','ml','mr','bn','gu','pa','or','as','ur','sa','ne','brx','doi','ks','kok','mai','mni','sat','sd'), allowNull:false, defaultValue:"en"},
+  businessModel: {type:DataTypes.ENUM('REVIEW_REQUIRED','COMPANY','ATTACHED','ACTING'),allowNull:false,defaultValue:'REVIEW_REQUIRED'},
+  attachedOwnerId: DataTypes.INTEGER,
+  dailyWorkMinutes: DataTypes.INTEGER,
+  companyOvertimeRate: DataTypes.DECIMAL(12,2),
+  payrollEligible: {type:DataTypes.VIRTUAL,get(){return this.businessModel==='COMPANY'}},
+  walletEligible: {type:DataTypes.VIRTUAL,get(){return ['ATTACHED','ACTING'].includes(this.businessModel)}},
+  actingServiceEligible: {type:DataTypes.VIRTUAL,get(){return this.businessModel==='ACTING'}},
+  paymentRecipient: {type:DataTypes.VIRTUAL,get(){return this.businessModel==='COMPANY'?'COMPANY':['ATTACHED','ACTING'].includes(this.businessModel)?'DRIVER':null}},
   userId: {type: DataTypes.INTEGER.UNSIGNED, allowNull: false, unique: true},
   kind: {type: DataTypes.ENUM('ACTING','PERMANENT'), defaultValue: 'PERMANENT'},
   licenseNumber: DataTypes.STRING(100),

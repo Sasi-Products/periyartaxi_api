@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import app from '../src/index.js';
+import paymentRoutes from '../src/phase1/paymentRoutes.js';
+import workRoutes from '../src/phase1/workRoutes.js';
+import {sequelize} from '../src/models/index.js';
+const steps=JSON.parse(fs.readFileSync(new URL('../sql/master/steps.json',import.meta.url)));
+const tableModels={phase1_upi_destinations:'VerifiedUpiDestination',phase1_payment_attempts:'UpiPaymentAttempt',phase1_utr_claims:'UpiReferenceClaim',phase1_payment_evidence:'UpiPaymentEvidence',phase1_payment_events:'UpiPaymentStatusEvent',phase1_payment_exceptions:'PaymentException',phase1_work_versions:'CompanyDriverWorkVersion'};
+for(const [table,model] of Object.entries(tableModels))test(model+' SQL columns match Sequelize model',()=>{const sql=steps.find(x=>x.id===table)?.sql;assert.ok(sql);for(const a of Object.values(sequelize.models[model].rawAttributes))assert.match(sql,new RegExp('\\b'+a.field+'\\b'),'Missing SQL column '+a.field);});
+for(const [path,method] of [['/capabilities','get'],['/trips/:id/attempts','get'],['/trips/:id/attempts','post'],['/attempts/:id/evidence','post'],['/attempts/:id/reconcile','post'],['/attempts/:id/qr','get'],['/attempts/:id/driver-confirm','post'],['/exceptions','get'],['/exceptions/:id','patch']])test(method+' '+path+' is registered',()=>assert.ok(paymentRoutes.stack.some(l=>l.route?.path===path&&l.route.methods[method])));
+for(const path of ['/drivers/:id','/attendance/:id/approve','/payroll/:id/slip'])test('Work route '+path+' is registered',()=>assert.ok(workRoutes.stack.some(l=>l.route?.path===path)));
+test('migration steps have unique names and additive DDL',()=>{assert.equal(new Set(steps.map(s=>s.id)).size,steps.length);for(const s of steps){assert.doesNotMatch(s.sql,/\b(DROP|DELETE|TRUNCATE)\b/i);assert.match(s.sql,/^(CREATE TABLE|ALTER TABLE)/);}});
+test('UTR claims and screenshot hash have database uniqueness constraints',()=>{assert.match(steps.find(s=>s.id==='phase1_utr_claims').sql,/utr VARCHAR\(32\).*PRIMARY KEY/);assert.match(steps.find(s=>s.id==='phase1_payment_evidence').sql,/sha256 CHAR\(64\).*?NOT NULL UNIQUE/);});
+test('payroll and attendance duplicate prevention uses database unique constraints',()=>{assert.match(steps.find(s=>s.id==='phase1_payroll_period').sql,/UNIQUE KEY.*user_id,period/);assert.match(steps.find(s=>s.id==='phase1_attendance_day').sql,/UNIQUE KEY.*user_id,day/);});
+test('HTTP health works and financial/mobile routes require authentication',async t=>{
+ const server=app.listen(0,'127.0.0.1');await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject)});t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const origin='http://127.0.0.1:'+server.address().port;
+ assert.equal((await fetch(origin+'/api/health')).status,200);
+ for(const path of ['/api/phase1/payments/capabilities','/api/phase1/work/drivers/1','/api/mobile/trips'])assert.equal((await fetch(origin+path)).status,401);
+});

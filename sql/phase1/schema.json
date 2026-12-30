@@ -1,0 +1,26 @@
+{
+  "payroll": {
+    "overtime_minutes": "INT NULL"
+  },
+  "driver_profiles": {
+    "business_model": "ENUM('REVIEW_REQUIRED','COMPANY','ATTACHED','ACTING') NOT NULL DEFAULT 'REVIEW_REQUIRED'",
+    "attached_owner_id": "INT NULL",
+    "daily_work_minutes": "SMALLINT UNSIGNED NULL",
+    "company_overtime_rate": "DECIMAL(12,2) NULL"
+  },
+  "vehicles": {
+    "attached_owner_id": "INT NULL"
+  },
+  "assignments": {
+    "attached_owner_id": "INT NULL"
+  },
+  "rides": {
+    "business_model": "VARCHAR(32) NOT NULL DEFAULT 'REVIEW_REQUIRED'",
+    "booking_source": "VARCHAR(40) NULL",
+    "payment_recipient": "VARCHAR(16) NULL",
+    "wallet_deduction_required": "TINYINT(1) NULL",
+    "attached_owner_id": "INT NULL",
+    "financial_settings_version_id": "INT NULL",
+    "financial_snapshot": "JSON NULL"
+  }
+}
