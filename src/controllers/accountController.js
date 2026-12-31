@@ -1,3 +1,4 @@
+import {paymentPresentation} from '../phase1/paymentPresentation.js';
 import {inputLanguage,requireLanguage,legacyLanguage} from '../utils/i18n.js';
 import {audit} from '../services/audit.js';
 import crypto from 'node:crypto';
@@ -132,9 +133,9 @@ export const bookings=wrap(async(req,res)=>{
   if(filters[filter])where.status={[Op.in]:filters[filter]};
   if(req.query.before)where.id={[Op.lt]:positive(req.query.before)};
   const rides=await Ride.findAll({where,order:[['id','DESC']],limit:21,attributes:[
-    'id','service','status','vehicleType','pickupAddress','dropoffAddress','scheduledAt','createdAt','estimatedFare','finalFare'
+    'id','service','status','vehicleType','pickupAddress','dropoffAddress','scheduledAt','createdAt','estimatedFare','finalFare','paymentStatus'
   ]});
-  res.json({rides:rides.slice(0,20),nextBefore:rides.length>20?rides[19].id:null});
+  res.json({rides:await paymentPresentation(rides.slice(0,20).map(r=>r.toJSON())), nextBefore:rides.length>20?rides[19].id:null});
 });
 
 const supportFields='id,ride_id AS rideId,category,message,status,reply,created_at AS createdAt,updated_at AS updatedAt';
