@@ -1,3 +1,4 @@
+import {displayAddresses} from '../services/rideAddresses.js';
 import {getRoute} from '../services/googleMaps.js';
 import {bookingRoadRoute,normalizedPoint} from '../services/bookingRoadRoute.js';
 import {currentGps,confirmedPosition} from '../services/manualDriverPosition.js';
@@ -327,7 +328,7 @@ export const list =wrap(async(req,res)=>{let where={};const u=req.user;if(u.role
  if(req.query.branchId&&u.role==='SUPER_ADMIN')where.branchId=positive(req.query.branchId);
  const order=[[_pkg_sequelize.literal("CASE WHEN status IN ('ASSIGNED','ARRIVING','IN_PROGRESS') THEN 0 ELSE 1 END"),'ASC'],['updatedAt','DESC'],['id','DESC']];
  const rows=await Ride.findAll({where,order,limit:300});res.set('Cache-Control','private, no-store');
- if(!['ADMIN','SUPER_ADMIN'].includes(u.role))return res.json(rows.map(serializeRide));
+ if(!['ADMIN','SUPER_ADMIN'].includes(u.role))return res.json(await Promise.all(rows.map(serializeRide).map(r=>['ASSIGNED','ARRIVING','IN_PROGRESS'].includes(r.status)?displayAddresses(r):r)));
  const userIds=[...new Set(rows.flatMap(r=>[r.customerId,r.assignedDriverId]).filter(Boolean))];
  const vehicleIds=[...new Set(rows.map(r=>r.vehicleId).filter(Boolean))];
  const [people,vehicles]=await Promise.all([
@@ -361,7 +362,7 @@ export const driverContact = wrap(async (req,res) => {
 export const one = wrap(async (req, res) => {
   const ride = await Ride.findByPk(positive(req.params.id));
   await assertRead(req, ride);
-  const data = serializeRide(ride);
+  const data = await displayAddresses(serializeRide(ride));
   res.set('Cache-Control','private, no-store');
   data.pickup=normalizedPoint(ride.pickup);data.dropoff=normalizedPoint(ride.dropoff);
   if(ride.phase2SnapshotId){const snap=await TripFinancialSnapshot.findByPk(ride.phase2SnapshotId);if(snap){const financialViewer=req.user.role==='SUPER_ADMIN'||req.user.role==='DRIVER'||hasPermission(req.user,'payments.manage');if(financialViewer){const obligation=await TripWalletObligation.findOne({where:{snapshotId:snap.id}});data.invoice={...snap.calculation,walletCollectionStatus:obligation?.status||'NOT_REQUIRED'};}else data.invoice=publicInvoice(snap.calculation);}}
@@ -475,7 +476,7 @@ export const driverPhoto = wrap(async (req, res) => {
 export const offers = wrap(async(req,res)=>{
  const offers=await RideOffer.findAll({where:{driverId:req.user.id,status:'PENDING',expiresAt:{[Op.gt]:new Date()}},order:[['id','DESC']],limit:50});
  const rows=await Ride.findAll({where:{id:{[Op.in]:offers.map(o=>o.rideId)}}});
- const lookup=new Map(rows.map(r=>[r.id,r]));
+ const lookup=new Map((await Promise.all(rows.map(serializeRide).map(displayAddresses))).map(r=>[r.id,r]));
  res.json(offers.flatMap(o=>{const r=lookup.get(o.rideId);if(!r||!['OFFERED','ASSIGNED'].includes(r.status))return [];return [{...o.toJSON(),ride:{id:r.id,pickupAddress:r.pickupAddress,dropoffAddress:r.dropoffAddress,estimatedFare:r.estimatedFare,distanceKm:r.distanceKm,durationMinutes:r.durationMinutes,bookingSource:r.bookingSource,vehicleType:r.vehicleType,service:r.service}}]}));
 });
 export const offerOutcome=wrap(async(req,res)=>{

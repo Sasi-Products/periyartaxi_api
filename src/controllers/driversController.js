@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs';
 import SequelizePkg from 'sequelize';
 const { Op } = SequelizePkg;
 import {
-  sequelize, Branch, User, DriverProfile, DriverShift, DriverLocation, DriverMonthlyMark, Ride, RideDriver, Review, Assignment, AuditLog,
+  sequelize, Branch, User, DriverProfile, DriverShift, DriverLocation, Vehicle, DriverMonthlyMark, Ride, RideDriver, Review, Assignment, AuditLog,
 } from '../models/index.js';
 import { wrap, fail, positive, num } from '../utils/http.js';
 import { mobile } from '../utils/validate.js';
@@ -440,17 +440,22 @@ export const availability = wrap(async (req, res) => {
 export const live = wrap(async (req, res) => {
   const branchId = req.user.role === 'ADMIN' ? req.user.branchId : req.query.branchId;
   const where = branchId ? { branchId: positive(branchId) } : {};
-  const [users,rows,manual,trips]=await Promise.all([
+  const [users,rows,manual,trips,assignments]=await Promise.all([
     User.findAll({where:{...where,role:'DRIVER',active:true},attributes:['id','name','branchId']}),
     DriverLocation.findAll({where}),ManualDriverPosition.findAll({where}),
-    Ride.findAll({where:{...where,status:{[Op.in]:['ASSIGNED','ARRIVING','IN_PROGRESS']}},attributes:['assignedDriverId']})
+    Ride.findAll({where:{...where,status:{[Op.in]:['ASSIGNED','ARRIVING','IN_PROGRESS']}},attributes:['assignedDriverId','vehicleId']}),
+    Assignment.findAll({where:{...where,active:true,startsAt:{[Op.lte]:new Date()},endsAt:{[Op.gt]:new Date()}},order:[['startsAt','DESC']]})
   ]);
   const gpsBy=new Map(rows.map(x=>[Number(x.driverId),x])),manualBy=new Map(manual.map(x=>[Number(x.driverId),x])),busy=new Set(trips.map(x=>Number(x.assignedDriverId)));
   const now=Date.now(),ttl=Math.max(1,Math.min(Number(process.env.LOCATION_STALE_SECONDS)||120,process.env.NODE_ENV==='development'?86400:120));
   res.set('Cache-Control','private, no-store');
-  res.json(users.flatMap(u=>{const id=Number(u.id),m=manualBy.get(id),gps=currentGps(gpsBy.get(id),u.branchId,now,ttl),pin=confirmedPosition(m,null,u.branchId,now);
-    const fix=(!busy.has(id)&&m&&Number(m.confirmedBy)===id)?pin:(gps||pin);
-    return fix?[{...fix,driverId:id,driverName:u.name,branchId:u.branchId,source:fix.source||'GPS'}]:[];
+  const vehicles=await Vehicle.findAll({where:{id:{[Op.in]:[...new Set([...assignments,...trips].map(x=>x.vehicleId).filter(Boolean))]}},attributes:['id','registration','brand','name']});
+  const vehicleBy=new Map(vehicles.map(v=>[Number(v.id),v.toJSON()]));
+  res.json(users.map(u=>{const id=Number(u.id),m=manualBy.get(id),gps=currentGps(gpsBy.get(id),u.branchId,now,ttl),pin=confirmedPosition(m,null,u.branchId,now);
+    const fix=(!busy.has(id)&&m&&Number(m.confirmedBy)===id)?(pin||gps):(gps||pin);
+    const old=gpsBy.get(id);const last=old&&Number(old.branchId)===Number(u.branchId)&&old.lat!=null&&old.lng!=null?{lat:old.lat,lng:old.lng,reportedAt:old.reportedAt,accuracy:old.accuracy}:null;
+    const position=fix||last;const vehicleId=trips.find(t=>Number(t.assignedDriverId)===id)?.vehicleId||assignments.find(a=>Number(a.driverId)===id)?.vehicleId;
+    return {...position,driverId:id,driverName:u.name,branchId:u.branchId,source:fix?(fix.source||'GPS'):last?'LAST_KNOWN':'NO_LOCATION',locationStatus:fix?'CURRENT':last?'STALE':'UNREPORTED',vehicle:vehicleBy.get(Number(vehicleId))||null};
   }));
 });
 

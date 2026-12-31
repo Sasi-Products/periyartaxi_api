@@ -1,3 +1,4 @@
+import {collectibleBookedFare} from '../services/bookedLocalDistance.js';
 import crypto from 'node:crypto';
 import {Op} from 'sequelize';
 import {syncRideRewards} from '../services/rewards.js';
@@ -16,7 +17,7 @@ export async function due(ride,transaction){
  const s=await Snapshot.findOne({where:{rideId:ride.id},transaction});
  if(ride.status!=='COMPLETED'||ride.finalFare==null)reject('Complete the ride and finalise its fare first',409);
  if(!s&&ride.quote?.estimate?.financialContext)reject('Approved financial snapshot is missing',409);
- if(ride.depotDistanceStatus==='REQUIRES_RETURN_ROUTE_REVIEW'||ride.metadata?.timing?.provisional===true)reject('Fare review required. Ask the office to verify trip distance and recalculate the fare before collecting payment.',409);
+ if(ride.depotDistanceStatus==='REQUIRES_RETURN_ROUTE_REVIEW'||(ride.metadata?.timing?.provisional===true&&!collectibleBookedFare(ride)))reject('Fare review required. Ask the office to verify trip distance and recalculate the fare before collecting payment.',409);
  if(s&&await Adjustment.count({where:{snapshotId:s.id},transaction}))reject('Reconcile fare adjustments before payment initiation',409);
  const paid=await Payment.findAll({where:{rideId:ride.id,status:'SUCCESS'},transaction});
  const remaining=minor(s?s.calculation.finalCustomerPayable:ride.finalFare)-paid.reduce((n,p)=>n+minor(p.amount)-BigInt(p.refundedPaise||0),0n);
