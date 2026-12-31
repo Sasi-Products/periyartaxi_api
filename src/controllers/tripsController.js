@@ -363,7 +363,8 @@ export const driverContact = wrap(async (req,res) => {
 export const one = wrap(async (req, res) => {
   const ride = await Ride.findByPk(positive(req.params.id));
   await assertRead(req, ride);
-  const [data] = await paymentPresentation([await displayAddresses(serializeRide(ride))]);
+  const base = await displayAddresses(serializeRide(ride));
+  const [data] = ['CUSTOMER','DRIVER'].includes(req.user.role)?await paymentPresentation([base]):[base];
   res.set('Cache-Control','private, no-store');
   data.pickup=normalizedPoint(ride.pickup);data.dropoff=normalizedPoint(ride.dropoff);
   if(ride.phase2SnapshotId){const snap=await TripFinancialSnapshot.findByPk(ride.phase2SnapshotId);if(snap){const financialViewer=req.user.role==='SUPER_ADMIN'||req.user.role==='DRIVER'||hasPermission(req.user,'payments.manage');if(financialViewer){const obligation=await TripWalletObligation.findOne({where:{snapshotId:snap.id}});data.invoice={...snap.calculation,walletCollectionStatus:obligation?.status||'NOT_REQUIRED'};}else data.invoice=publicInvoice(snap.calculation);}}

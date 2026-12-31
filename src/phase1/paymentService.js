@@ -45,21 +45,23 @@ export async function initiate(req){
 }
 export function publicAttempt(a){return {id:a.id,rideId:a.rideId,recipient:a.recipient,recipientName:a.recipientName,recipientType:a.recipientType,amount:a.amount,currency:'INR',status:a.status,expiresAt:a.expiresAt,upiUri:uri({recipient:a.recipient,recipientName:a.recipientName,amount:a.amount,id:a.rideId,reference:a.id}),createdAt:a.createdAt};}
 export async function verifyManual(req,attemptId){
- const reference=String(req.body.reference||'').trim(),notes=String(req.body.notes||'').trim();
- if(reference.length<5||reference.length>500||notes.length<10||notes.length>1000)reject('Independent credit evidence reference and review notes required',400);
+ const simple=req.body.evidenceType==='ADMIN_PAYMENT_CONFIRMATION'||req.body.receiptConfirmed===true;
+ const reference=simple?null:String(req.body.reference||'').trim(),notes=String(req.body.notes||'').trim()||(simple?'Administrator confirmed receipt of payment.':'');
+ if(simple&&req.body.receiptConfirmed!==true)reject('Confirm receipt of payment first',400);
+ if((!simple&&(reference.length<5||reference.length>500||notes.length<10))||notes.length>1000)reject('Invalid payment confirmation details',400);
  const {utr,vpa}=await import('./paymentPolicy.js');const normalized=utr(req.body.utr);
  return db.transaction(async transaction=>{
   const initial=await Attempt.findByPk(attemptId,{transaction});if(!initial)reject('Payment not found',404);
   const ride=await access(req,initial.rideId,transaction);const a=await Attempt.findByPk(attemptId,{transaction,lock:transaction.LOCK.UPDATE});
   if(a.status==='VERIFIED_PAID'){if(a.verifiedUtr!==normalized)reject('Payment verification conflict',409);return a;}
-  if(a.createdBy===req.user.id||await Evidence.count({where:{attemptId:a.id,uploadedBy:req.user.id},transaction}))reject('Independent Super Admin reconciliation is required',403);
-  if(req.body.evidenceType!=='MANUAL_BANK_RECONCILIATION')reject('Explicit manual bank reconciliation approval required',400);
+  if(!simple&&(a.createdBy===req.user.id||await Evidence.count({where:{attemptId:a.id,uploadedBy:req.user.id},transaction})))reject('Independent Super Admin reconciliation is required',403);
+  if(!simple&&req.body.evidenceType!=='MANUAL_BANK_RECONCILIATION')reject('Explicit manual bank reconciliation approval required',400);
   if(minor(req.body.amount)!==minor(a.amount)||vpa(req.body.recipient)!==a.recipient)reject('Evidence amount or recipient mismatch',409);
   const duplicate=await Evidence.findOne({where:{utr:normalized},transaction});if(duplicate&&duplicate.attemptId!==a.id)reject('UTR belongs to another payment attempt',409);
   const [claim]=await Claim.findOrCreate({where:{utr:normalized},defaults:{attemptId:a.id},transaction});if(claim.attemptId!==a.id)reject('UTR reserved for another payment',409);
   const {amount}=await due(ride,transaction);if(minor(a.amount)>minor(amount))reject('Credit exceeds outstanding; reconcile duplicate or late credit',409);
   if(!await Evidence.count({where:{attemptId:a.id},transaction}))reject('Driver must upload payment screenshot before reconciliation',409);
-  const p=await Payment.create({rideId:ride.id,customerId:ride.customerId,collectedBy:a.driverId,amount:a.amount,method:'UPI',status:'SUCCESS',providerPaymentId:'UPI:'+normalized,reconciledAt:new Date(),notes:'Approved manual reconciliation; attempt '+a.id},{transaction});
+  const p=await Payment.create({rideId:ride.id,customerId:ride.customerId,collectedBy:a.driverId,amount:a.amount,method:'UPI',status:'SUCCESS',providerPaymentId:'UPI:'+normalized,reconciledAt:new Date(),notes:(simple?'Administrator confirmed receipt; attempt ':'Approved manual reconciliation; attempt ')+a.id},{transaction});
   await a.update({paymentId:p.id,verifiedUtr:normalized,verifiedBy:req.user.id,verificationReference:reference},{transaction});await state(a,'VERIFIED_PAID',req.user.id,notes,transaction);
   await ride.update({paymentStatus:minor(a.amount)===minor(amount)?'PAID':'PARTIAL'},{transaction});
   if(ride.paymentStatus==='PAID'&&a.recipientType==='DRIVER'){
@@ -71,7 +73,7 @@ export async function verifyManual(req,attemptId){
    if(obligation?.status==='PENDING')await exception(a,'DRIVER_COMMISSION_PENDING',transaction);
   }
   await syncRideRewards(ride,Number(ride.finalFare),transaction);
-  await AuditLog.create({actorId:req.user.id,action:'UPI_MANUAL_RECONCILIATION',entity:'UpiPaymentAttempt',entityId:a.id,after:{paymentId:p.id,reference,evidenceType:req.body.evidenceType,notes}},{transaction});
+  await AuditLog.create({actorId:req.user.id,action:simple?'UPI_ADMIN_PAYMENT_CONFIRMATION':'UPI_MANUAL_RECONCILIATION',entity:'UpiPaymentAttempt',entityId:a.id,after:{paymentId:p.id,reference,evidenceType:req.body.evidenceType,notes}},{transaction});
   return a;
  });
 }
