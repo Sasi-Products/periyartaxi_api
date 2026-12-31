@@ -1,3 +1,4 @@
+import { authorized } from '../services/authorizedOtpPolicy.js';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { Op } from 'sequelize';
@@ -7,52 +8,32 @@ import { wrap, fail } from '../utils/http.js';
 
 const challenges = new Map();
 const roles = ['CUSTOMER','DRIVER','ADMIN','SUPER_ADMIN'];
-export const localCommonOtpEnabled = () =>
-    process.env.CUSTOMER_OTP_DELIVERY === 'local_console' &&
-    process.env.OTP_DEV_MODE === 'true';
-
-export const useLocalOtp = handler => (req, res, next) => {
-    if (!localCommonOtpEnabled()) {
-        return next();
-    }
-
-    const expected = process.env.OTP_TEST_ACCESS_TOKEN;
-    const supplied = req.get('X-OTP-Test-Token');
-
-    if (!expected || !supplied) {
-        return next(Object.assign(
-            new Error('Authorized testing access required'),
-            { status: 403 }
-        ));
-    }
-
-    const a = crypto.createHash('sha256')
-        .update(expected).digest();
-
-    const b = crypto.createHash('sha256')
-        .update(supplied).digest();
-
-    if (!crypto.timingSafeEqual(a, b)) {
-        return next(Object.assign(
-            new Error('Invalid testing access'),
-            { status: 403 }
-        ));
-    }
-
-    return handler(req, res, next);
+const local = () => process.env.NODE_ENV === 'development' && process.env.OTP_DEV_MODE === 'true' && process.env.CUSTOMER_OTP_DELIVERY === 'local_console' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_NAME === 'periyar_taxi_updated';
+export const useLocalOtp = (handler, fallback) => (req,res,next) => {
+ const token = req.get('X-OTP-Test-Token');
+ if (token !== undefined) {
+  const mobile = String(req.body?.mobile || '').replace(/\s/g,'').replace(/^(?:\+91|91)(?=\d{10}$)/,'');
+  if (req.body?.username || (req.body?.role && req.body.role !== fallback) || !authorized(process.env,token,fallback,mobile)) return next(Object.assign(new Error('Authorized OTP testing access denied'),{status:403}));
+  req.authorizedOtpTest = true;
+  return handler(req,res,next);
+ }
+ if (!local()) return next();
+ if (fallback !== "CUSTOMER" && fallback !== "DRIVER") return next();
+ if (![req.socket.remoteAddress,req.socket.localAddress].every(a=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(a))) return next(Object.assign(new Error('Local OTP requires a loopback connection'),{status:403}));
+ return handler(req,res,next);
 };
 function identity(req, fallback) {
  const role = String(req.body.role || fallback).toUpperCase();
  if (!roles.includes(role) || role !== fallback) fail(400,'Invalid role');
  const username = String(req.body.username || '').trim();
- if (fallback === 'CUSTOMER' && username) fail(400,'Use mobile number');
+ if (req.authorizedOtpTest && username) fail(400,'Use test mobile number');
  if (username) {
   if (username.length > 80) fail(400,'Invalid username');
   return {role,username,key:role+':username:'+username.toLowerCase()};
  }
  const mobile = String(req.body.mobile || '').replace(/\s/g,'').replace(/^(?:\+91|91)(?=\d{10}$)/,'');
  if (!/^[6-9]\d{9}$/.test(mobile)) fail(400,'Enter a valid Indian mobile number');
- return {role,mobile,key:role+':mobile:'+mobile};
+ return {role,mobile,key:(req.authorizedOtpTest?'authorized:':'local:')+role+':mobile:'+mobile};
 }
 async function account(i,transaction) {
  const where = i.username ? {username:i.username} : {mobile:{[Op.in]:[i.mobile,'+91'+i.mobile,'91'+i.mobile]}};
@@ -77,10 +58,10 @@ export const requestLocalOtp = fallback => wrap(async(req,res)=>{
  const minutes=Number(process.env.OTP_TTL_MINUTES||5);
  const ttl=Number.isFinite(minutes)&&minutes>=1&&minutes<=15?Math.floor(minutes*60):300;
  const code=String(crypto.randomInt(100000,1000000)), salt=crypto.randomBytes(32);
+ if (!req.authorizedOtpTest) console.log("[LOCAL OTP]", i.role, i.mobile, code);
  challenges.set(i.key,{hash:digest(code,salt),salt,issued:now,expires:now+ttl*1000,attempts:0,userId:u?.id??null});
- console.log('[LOCAL TEST OTP]',i.role,i.mobile||i.username,code);
  res.set('Cache-Control','no-store');
- res.json({message:'Local OTP generated',otp:code,devOtp:code,developmentOtp:code,expiresInSeconds:ttl});
+ res.json({message:'Test OTP generated',otp:code,devOtp:code,developmentOtp:code,expiresInSeconds:ttl});
 });
 export const verifyLocalOtp = fallback => wrap(async(req,res)=>{
  const i=identity(req,fallback), code=String(req.body.otp||'');

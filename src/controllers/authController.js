@@ -39,6 +39,7 @@ function otpMobile(value, staging) {
   return canonical;
 }
 export const otpRequest = wrap(async (req,res) => {
+ if (req.get('X-OTP-Test-Token') !== undefined) fail(403,'Authorized OTP request was not routed');
   if (registrationToastRequested()) {
     res.set('Cache-Control','no-store');
     return res.json(await requestRegistrationToast(req.body.mobile));
@@ -64,6 +65,7 @@ export const otpRequest = wrap(async (req,res) => {
   res.json({message:'If the mobile is reachable, an OTP has been sent',expiresInSeconds:ttl});
 });
 export const otpVerify = wrap(async (req,res) => {
+ if (req.get('X-OTP-Test-Token') !== undefined) fail(403,'Authorized OTP request was not routed');
   if (registrationToastRequested()) {
     res.set('Cache-Control','no-store');
     return res.json(await verifyRegistrationToast(req.body.mobile,req.body.otp,req.body.name));

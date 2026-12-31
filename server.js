@@ -1,3 +1,4 @@
+import { validateConfig } from './src/services/authorizedOtpPolicy.js';
 import './src/config/env.js';
 import {start as startPaymentExceptionWorker} from './src/workers/paymentExceptionWorker.js';
 import http from 'node:http';
@@ -13,6 +14,7 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 || process.env
 if (process.env.NODE_ENV === 'production' && process.env.OTP_DEV_MODE === 'true') {
   throw new Error('Disable OTP_DEV_MODE in production');
 }
+validateConfig();
 const server = http.createServer(app);
 configure(server);
 

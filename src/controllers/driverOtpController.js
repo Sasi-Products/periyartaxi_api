@@ -47,6 +47,7 @@ export const issueDriverDemoGrant = wrap(async(req,res)=>{
  res.set('Cache-Control','no-store');res.json({demoGrant:secret,expiresInSeconds:300});
 });
 export const requestDriverOtp=wrap(async(req,res)=>{
+ if (req.get('X-OTP-Test-Token') !== undefined) fail(403,'Authorized OTP request was not routed');
  const m=phone(req.body.mobile);res.set('Cache-Control','no-store');
  if(isLocalDriverDebugRequest(req)) {
   const target = await registration.target(m);
@@ -97,6 +98,7 @@ export const issueDriverSupportOtp=wrap(async(req,res)=>{
  res.set('Cache-Control','no-store');res.json({code,expiresInSeconds:300});
 });
 export const verifyDriverOtp=wrap(async(req,res)=>{
+ if (req.get('X-OTP-Test-Token') !== undefined) fail(403,'Authorized OTP request was not routed');
  const m=phone(req.body.mobile),code=String(req.body.otp||'');
  if(!/^\d{6}$/.test(code))fail(400,'Enter six digits');
  if(isLocalDriverDebugRequest(req)) {
