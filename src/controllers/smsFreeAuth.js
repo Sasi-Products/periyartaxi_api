@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import { Op, QueryTypes } from 'sequelize';
-import { User, DriverProfile, CustomerProfile, CustomerSession, AuditLog, sequelize } from '../models/index.js';
+import { User, Branch, DriverProfile, CustomerProfile, CustomerSession, AuditLog, sequelize } from '../models/index.js';
 import { openSession } from '../services/customerSessions.js';
 import { wrap, fail } from '../utils/http.js';
 const google = new OAuth2Client();
@@ -52,11 +52,11 @@ export const driverPassword=wrap(async(req,res)=>{
  const result=await sequelize.transaction(async t=>{const rows=await User.findAll({where:{mobile:{[Op.in]:[m,'+91'+m,'91'+m]},role:'DRIVER',active:true},limit:2,transaction:t,lock:t.LOCK.UPDATE}); const u=rows.length===1?rows[0]:null; if(!u?.passwordHash||!await bcrypt.compare(password,u.passwordHash)) fail(401,'Incorrect mobile or password'); if(u.mustChangePassword){if(!passwordOk(next)||next===password) fail(422,'Enter a different new password of 12–72 bytes'); await u.update({passwordHash:await bcrypt.hash(next,12),mustChangePassword:false,tokenVersion:u.tokenVersion+1},{transaction:t});} return {...await openSession(u,t),user:safe(u)};}); res.set('Cache-Control','no-store').json(result);
 });
 
-async function eligibleDriver(id,t) {
+async function eligibleDriver(id,t,requireApproval=true) {
  const u=await User.findByPk(id,{transaction:t,lock:t.LOCK.UPDATE});
  if(!u?.active||u.role!=='DRIVER'||u.mustChangePassword) fail(403,'Driver account unavailable');
  const profile=await DriverProfile.findOne({where:{userId:u.id},transaction:t,lock:t.LOCK.UPDATE});
- if(profile?.verification!=='APPROVED') fail(403,'Driver approval required');
+ if(!profile || (requireApproval && profile.verification!=='APPROVED')) fail(403,'Driver approval required');
  return u;
 }
 export const driverGoogleLogin=wrap(async(req,res)=>{
@@ -71,14 +71,20 @@ export const driverGoogleLogin=wrap(async(req,res)=>{
  const result=await sequelize.transaction(async t=>{
   const [identity]=await select('SELECT user_id FROM driver_google_identities WHERE google_sub = :sub FOR UPDATE',{sub:p.sub},t);
   let u;
-  if(identity){if(code)fail(409,'Google account already linked');u=await eligibleDriver(identity.user_id,t);}
+  if(identity){if(code)fail(409,'Google account already linked');u=await eligibleDriver(identity.user_id,t,false);}
   else {
-   if(!code)fail(403,'Request a Google link code from your branch administrator');
-   const [link]=await select('SELECT user_id FROM driver_google_links WHERE code_hash = :hash AND expires_at > CURRENT_TIMESTAMP FOR UPDATE',{hash:digest(code)},t);
-   if(!link)fail(401,'Invalid or expired link code');
-   u=await eligibleDriver(link.user_id,t);
+   if(code){
+    const [link]=await select('SELECT user_id FROM driver_google_links WHERE code_hash = :hash AND expires_at > CURRENT_TIMESTAMP FOR UPDATE',{hash:digest(code)},t);
+    if(!link)fail(401,'Invalid or expired link code');
+    u=await eligibleDriver(link.user_id,t);
+    await exec('DELETE FROM driver_google_links WHERE user_id = :id',{id:u.id},t);
+   } else {
+    const branch=await Branch.findOne({where:{name:process.env.DEFAULT_BRANCH_NAME||'Erode',active:true},order:[['id','ASC']],transaction:t});
+    if(!branch)fail(503,'Registration branch unavailable');
+    u=await User.create({name:String(p.name||'New Driver').trim().slice(0,140)||'New Driver',role:'DRIVER',mobile:null,branchId:branch.id,active:true},{transaction:t});
+    await DriverProfile.create({userId:u.id,email:String(p.email).slice(0,160),verification:'NOT_SUBMITTED',businessModel:'REVIEW_REQUIRED',available:false},{transaction:t});
+   }
    await exec('INSERT INTO driver_google_identities (user_id,google_sub,email) VALUES (:id,:sub,:email)',{id:u.id,sub:p.sub,email:p.email},t);
-   await exec('DELETE FROM driver_google_links WHERE user_id = :id',{id:u.id},t);
   }
   return {...await openSession(u,t),user:safe(u)};
  });res.set('Cache-Control','no-store').json(result);
