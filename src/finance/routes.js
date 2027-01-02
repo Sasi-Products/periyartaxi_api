@@ -21,8 +21,9 @@ r.get('/trips/:id',wrap(async(req,res)=>{
  if(req.user.role==='ADMIN')await new Promise((resolve,reject)=>adminOnly('payments.manage')(req,res,e=>e?reject(e):resolve()));
  const ride=await access(req,req.params.id);const s=await Snapshot.findOne({where:{rideId:ride.id}});
  if(!s)return res.json({finalised:false,invoice:ride.quote?.estimate?.invoice||null});
+ const ctx=object(s.context);const invoice=ctx?.partnerOwnerId?{...s.calculation,commissionPayer:'PARTNER',partnerCommission:ctx.partnerCommission,driverWalletDeduction:ctx.driverResidualObligation}:s.calculation;
  const adjustments=await Adjustment.findAll({where:{snapshotId:s.id},order:[['id','ASC']]});
- res.json({finalised:true,snapshotId:s.id,invoice:req.user.role==='CUSTOMER'?publicInvoice(s.calculation):s.calculation,obligation:req.user.role==='CUSTOMER'?undefined:await Obligation.findOne({where:{snapshotId:s.id}}),adjustments:adjustments.map(a=>({id:a.id,kind:a.kind,reason:a.reason,delta:req.user.role==='CUSTOMER'?{customerPayable:object(a.delta).customerPayable}:a.delta,postingStatus:a.postingStatus,createdAt:a.createdAt}))});
+ res.json({finalised:true,snapshotId:s.id,invoice:req.user.role==='CUSTOMER'?publicInvoice(s.calculation):invoice,obligation:req.user.role==='CUSTOMER'?undefined:await Obligation.findOne({where:{snapshotId:s.id}}),adjustments:adjustments.map(a=>({id:a.id,kind:a.kind,reason:a.reason,delta:req.user.role==='CUSTOMER'?{customerPayable:object(a.delta).customerPayable}:a.delta,postingStatus:a.postingStatus,createdAt:a.createdAt}))});
 }));
 r.post('/trips/:id/collect-wallet',wrap(async(req,res)=>{
  if(!['SUPER_ADMIN','DRIVER'].includes(req.user.role))httpFail(403,'Authorised driver or Super Admin required');
@@ -44,6 +45,7 @@ r.post('/trips/:id/adjustments',superOnly,wrap(async(req,res)=>{
   const old=s.calculation,ctx=object(s.context);
   const replacement=kind==='REVERSAL'?null:calculate({components:req.body.components,discount:req.body.discount||'0.00',businessModel:old.businessModel,bookingSource:old.bookingSource,service:old.service,...ctx,confirmedTotal:req.body.confirmedTotal??null});
   const delta={};for(const [out,key] of Object.entries({customerPayable:'finalCustomerPayable',commission:'periyarCommission',gst:'gstAmount',platformFee:'platformFee',walletDeduction:'driverWalletDeduction'}))delta[out]=decimal((replacement?minor(replacement[key]):0n)-minor(old[key]));
+  if(ctx?.partnerOwnerId){delta.partnerCommission=delta.commission;delta.driverResidual=decimal((replacement?minor(replacement.driverWalletDeduction)-minor(replacement.periyarCommission):0n)-(minor(old.driverWalletDeduction)-minor(old.periyarCommission)));}
   // Debit/credit memo is append-only. Cash refunds and wallet corrections await reconciliation.
   const a=await Adjustment.create({snapshotId:s.id,requestKey:key,requestHash:hash,kind,reason,delta,calculation:replacement||{reversedSnapshotId:s.id},createdBy:req.user.id,postingStatus:'PENDING_RECONCILIATION'},{transaction});
   await AuditLog.create({actorId:req.user.id,action:'FINANCIAL_'+kind,entity:'TripFinancialSnapshot',entityId:String(s.id),before:old,after:{adjustmentId:a.id,delta,replacement},ip:req.ip},{transaction});return a;

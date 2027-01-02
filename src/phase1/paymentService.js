@@ -58,6 +58,8 @@ export async function verifyManual(req,attemptId){
   if(!simple&&req.body.evidenceType!=='MANUAL_BANK_RECONCILIATION')reject('Explicit manual bank reconciliation approval required',400);
   if(minor(req.body.amount)!==minor(a.amount)||vpa(req.body.recipient)!==a.recipient)reject('Evidence amount or recipient mismatch',409);
   const duplicate=await Evidence.findOne({where:{utr:normalized},transaction});if(duplicate&&duplicate.attemptId!==a.id)reject('UTR belongs to another payment attempt',409);
+  await db.query('SELECT id FROM business_configuration_lock WHERE id=1 FOR UPDATE',{transaction});
+  if(await db.models.PartnerTopup.count({where:{reference:'UPI:'+normalized,status:'APPROVED'},transaction}))reject('UTR already credited to a partner wallet',409);
   const [claim]=await Claim.findOrCreate({where:{utr:normalized},defaults:{attemptId:a.id},transaction});if(claim.attemptId!==a.id)reject('UTR reserved for another payment',409);
   const {amount}=await due(ride,transaction);if(minor(a.amount)>minor(amount))reject('Credit exceeds outstanding; reconcile duplicate or late credit',409);
   if(!await Evidence.count({where:{attemptId:a.id},transaction}))reject('Driver must upload payment screenshot before reconciliation',409);

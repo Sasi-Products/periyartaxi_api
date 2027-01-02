@@ -1,4 +1,5 @@
-import { sequelize, Branch, Vehicle, VehicleServiceLog, VehicleOdometerLog, Expense, AuditLog } from '../models/index.js';
+import { Op } from "sequelize";
+import { Ride, RideDriver, Assignment, User, sequelize, Branch, Vehicle, VehicleServiceLog, VehicleOdometerLog, Expense, AuditLog } from '../models/index.js';
 import { wrap, fail, positive, num } from '../utils/http.js';
 import { branchGuard } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
@@ -225,4 +226,44 @@ export const readServiceInvoice = wrap(async (req, res) => {
   const log = await VehicleServiceLog.findOne({ where: { id: positive(req.params.logId, 'service ID'), vehicleId: v.id } });
   if (!log?.invoiceDocument) fail(404, 'Service invoice not found');
   return sendVehicleMedia(res, v.id, log.invoiceDocument);
+});
+
+// Dedicated read-only vehicle history; never infer historical drivers from current assignments.
+export const carHistory = wrap(async (req,res)=>{
+ const v=await findScoped(req,req.params.id);
+ const section=String(req.query.section||'trips');
+ const page=Number(req.query.page||1), limit=25;
+ if(!Number.isSafeInteger(page)||page<1||page>100000)fail(400,'Invalid page');
+ const offset=(page-1)*limit;
+ const q=clean(req.query.q,120), status=clean(req.query.status,40), sort=String(req.query.sort||'newest');
+ const from=validDate(req.query.from,'from date'), to=validDate(req.query.to,'to date');
+ if(from&&to&&from>to)fail(400,'Invalid date range');
+ const direction=sort==='oldest'?'ASC':'DESC';
+ const dateFilter=(field,dateOnly=false)=>({...(from||to?{[field]:{...(from?{[Op.gte]:dateOnly?from:new Date(from+'T00:00:00+05:30')}:{}),...(to?{[dateOnly?Op.lte:Op.lt]:dateOnly?to:new Date(new Date(to+'T00:00:00+05:30').getTime()+86400000)}:{})}}:{})});
+ const like={ [Op.like]: `%${q}%` };
+ const where={vehicleId:v.id};
+ const rideWhere={...where};
+ const linked=await RideDriver.findAll({where,attributes:['rideId','driverId'],raw:true});
+ const linkedIds=[...new Set(linked.map(x=>x.rideId))];
+ const scope=req.user.role==='ADMIN'?{branchId:v.branchId}:{};
+ const tripWhere={...scope,[Op.or]:[rideWhere,{id:{[Op.in]:linkedIds}}]};
+ const [tripCount,completedCount,fareTotal,serviceCount,serviceCost,assignmentCount,primaryDrivers]=await Promise.all([
+ Ride.count({where:tripWhere}),Ride.count({where:{...tripWhere,status:'COMPLETED'}}),Ride.sum('finalFare',{where:{...tripWhere,status:'COMPLETED'}}),VehicleServiceLog.count({where}),VehicleServiceLog.sum('totalCost',{where}),Assignment.count({where}),Ride.findAll({where:{...rideWhere,...scope},attributes:['assignedDriverId'],group:['assignedDriverId'],raw:true})]);
+ const driverIds=new Set([...linked.map(x=>x.driverId),...primaryDrivers.map(x=>x.assignedDriverId)].filter(Boolean).map(String));
+ let rows=[],total=0;
+ async function names(ids){const unique=[...new Set(ids.filter(Boolean))];const users=unique.length?await User.findAll({where:{id:{[Op.in]:unique}},attributes:['id','name'],raw:true}):[];return new Map(users.map(u=>[String(u.id),u.name]));}
+ if(section==='trips'){
+ const matchingUsers=q?await User.findAll({where:{name:like},attributes:['id'],raw:true}):[];
+ const matchingLinks=matchingUsers.length?await RideDriver.findAll({where:{vehicleId:v.id,driverId:{[Op.in]:matchingUsers.map(u=>u.id)}},attributes:['rideId'],raw:true}):[];
+ const filtered={ [Op.and]:[tripWhere,dateFilter('createdAt'),...(status?[{status}]:[]),...(req.query.payment?[{paymentStatus:clean(req.query.payment,40)}]:[]),...(q?[{[Op.or]:[{pickupAddress:like},{dropoffAddress:like},{assignedDriverId:{[Op.in]:matchingUsers.map(u=>u.id)}},{id:{[Op.in]:matchingLinks.map(x=>x.rideId)}},...(/^\d+$/.test(q)?[{id:Number(q)}]:[])]}]:[])]};
+ const result=await Ride.findAndCountAll({where:filtered,attributes:['id','vehicleId','assignedDriverId','pickupAddress','dropoffAddress','status','finalFare','estimatedFare','paymentStatus','createdAt','startedAt','endedAt'],order:sort==='amount'?[['finalFare','DESC'],['id','DESC']]:[['createdAt',direction],['id',direction]],limit,offset,raw:true});total=result.count;
+ const links=result.rows.length?await RideDriver.findAll({where:{rideId:{[Op.in]:result.rows.map(r=>r.id)}},attributes:['rideId','driverId','vehicleId','status'],raw:true}):[];
+ const people=await names([...links.map(x=>x.driverId),...result.rows.map(x=>x.assignedDriverId)]);
+ rows=result.rows.map(r=>{const drivers=new Map();for(const x of links.filter(x=>x.rideId===r.id&&(String(x.vehicleId)===String(v.id)||(!x.vehicleId&&String(r.vehicleId)===String(v.id))))){drivers.set(String(x.driverId),{id:x.driverId,name:people.get(String(x.driverId))||`Driver #${x.driverId}`,status:x.status});}if(String(r.vehicleId)===String(v.id)&&r.assignedDriverId&&!drivers.has(String(r.assignedDriverId)))drivers.set(String(r.assignedDriverId),{id:r.assignedDriverId,name:people.get(String(r.assignedDriverId))||`Driver #${r.assignedDriverId}`,status:'PRIMARY'});return {...r,drivers:[...drivers.values()]};});
+ }else if(section==='drivers'){
+ const matching=q?await User.findAll({where:{name:like},attributes:['id'],raw:true}):[]; const result=await Assignment.findAndCountAll({where:{...where,...dateFilter('startsAt'),...(q?{driverId:{[Op.in]:matching.map(u=>u.id)}}:{}),...(status==='CURRENT'?{active:true,endsAt:null}:status==='HISTORICAL'?{[Op.or]:[{active:false},{endsAt:{[Op.ne]:null}}]}:{})},order:[['startsAt',direction],['id',direction]],limit,offset,raw:true});total=result.count;const people=await names(result.rows.map(x=>x.driverId));rows=result.rows.map(x=>({...x,driverName:people.get(String(x.driverId))||`Driver #${x.driverId}`}));
+ }else if(section==='services'){
+ const result=await VehicleServiceLog.findAndCountAll({where:{...where,...dateFilter('serviceDate',true),...(q?{[Op.or]:[{category:like},{workshop:like},{description:like}]}:{})},order:sort==='amount'?[['totalCost','DESC'],['id','DESC']]:[['serviceDate',direction],['id',direction]],limit,offset});total=result.count;rows=result.rows;
+ }else if(section==='odometer'){const result=await VehicleOdometerLog.findAndCountAll({where:{...where,...dateFilter('readingAt'),...(status?{source:status}:{}),...(q?{note:like}:{})},order:sort==='amount'?[['readingKm','DESC'],['id','DESC']]:[['readingAt',direction],['id',direction]],limit,offset,raw:true});rows=result.rows;total=result.count;}else fail(400,'Invalid history section');
+ res.json({vehicle:v,summary:{tripCount,completedCount,fareTotal:Number(fareTotal||0),driverCount:driverIds.size,serviceCount,serviceCost:Number(serviceCost||0),assignmentCount},rows,total,page,limit});
 });

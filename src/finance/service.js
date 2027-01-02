@@ -1,3 +1,5 @@
+import {partnerFor,debitCommission} from '../partner/ledger.js';
+import {commissionSplit} from '../partner/money.js';
 import {sequelize as db,TripFinancialSnapshot as Snapshot,TripWalletObligation as Obligation,TripFinancialAdjustment as Adjustment,DriverWalletTransaction as Ledger,RideDriver,Payment,AuditLog} from '../models/index.js';
 import {applicableVersion} from '../business/service.js';
 import {calculate,publicInvoice,minor,decimal,fail,snapshotColumns} from './engine.js';
@@ -43,9 +45,12 @@ export async function finalFinance(ride,{tariffEstimate,waiting,extras,elapsedSe
   if(ride.paymentPreference==='WALLET')fail('Direct-paid driver trips cannot also debit a customer wallet');
   if(ride.paymentPreference==='RAZORPAY')fail('Direct-paid driver trips cannot also collect through the company gateway');
  }
- const snapshot=await Snapshot.create({rideId:ride.id,driverId:ride.assignedDriverId,ownerId:ride.attachedOwnerId,configVersionId:context.configVersionId,...snapshotColumns(result),calculation:result,context:{...context,deferWalletUntilPayment:process.env.PHASE1_PAYMENTS_ENABLED==='true'&&!['WALLET','RAZORPAY'].includes(ride.paymentPreference)},approvedBy:actorId||null},{transaction});
+ const partnerOwnerId=await partnerFor(ride,transaction);
+ const split=commissionSplit(minor(result.driverWalletDeduction),minor(partnerOwnerId?result.periyarCommission:'0.00'));
+ const snapshot=await Snapshot.create({rideId:ride.id,driverId:ride.assignedDriverId,ownerId:ride.attachedOwnerId,configVersionId:context.configVersionId,...snapshotColumns(result),calculation:result,context:{...context,partnerOwnerId,partnerCommission:decimal(split.partner),driverResidualObligation:decimal(split.driver),deferWalletUntilPayment:process.env.PHASE1_PAYMENTS_ENABLED==='true'&&!['WALLET','RAZORPAY'].includes(ride.paymentPreference)},approvedBy:actorId||null},{transaction});
  await AuditLog.create({actorId:actorId||null,action:'TRIP_FINANCIAL_SNAPSHOT_FINALISED',entity:'TripFinancialSnapshot',entityId:String(snapshot.id),after:{rideId:ride.id,calculation:result}},{transaction});
- if(result.paymentRecipient==='DRIVER'&&minor(result.driverWalletDeduction)>0n){await Obligation.create({snapshotId:snapshot.id,driverId:ride.assignedDriverId,amount:result.driverWalletDeduction},{transaction});await collectObligation(snapshot,transaction);}
+ if(partnerOwnerId)await debitCommission(ride,partnerOwnerId,result.periyarCommission,transaction,actorId);
+ if(result.paymentRecipient==='DRIVER'&&split.driver>0n){await Obligation.create({snapshotId:snapshot.id,driverId:ride.assignedDriverId,amount:decimal(split.driver)},{transaction});await collectObligation(snapshot,transaction);}
  return snapshot;
 }
 export async function frozenSettlement(ride,transaction){

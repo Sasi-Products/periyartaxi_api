@@ -51,6 +51,7 @@ export const settings=wrap(async(req,res)=>{
   res.json(config);
 });
 export const campaign=wrap(async(req,res)=>{
+  if(req.user.role!=='SUPER_ADMIN')fail(403,'Super Admin required to manage offers');
   const previous=req.params.id?await one('SELECT * FROM offers WHERE id=:id',{id:positive(req.params.id)}):null;
   if(req.params.id&&!previous)fail(404,'Campaign unavailable');
   const branch=req.body.branchId?positive(req.body.branchId):null;
@@ -66,10 +67,11 @@ export const campaign=wrap(async(req,res)=>{
     value:int(body.value,1,body.type==='PERCENT'?10000:10000000),
     minFarePaise:int(body.minFarePaise,0,100000000),maxDiscountPaise:int(body.maxDiscountPaise,0,10000000),
     totalLimit:int(body.totalLimit,0,1000000),perCustomerLimit:int(body.perCustomerLimit,0,100000),
-    startsAt:date(body.startsAt),endsAt:date(body.endsAt),firstRide:body.firstRide===true,
+    startsAt:date(body.startsAt),endsAt:date(body.endsAt),firstRide:body.firstRide===true,firstRideCount:int(body.firstRideCount??0,0,100),
     stackCoupons:body.stackCoupons===true,stackRewards:body.stackRewards===true,
     services:list(body.services,services),vehicles:list(body.vehicles,categories),
     customerId:body.customerId?positive(body.customerId):null};
+  if(cfg.firstRideCount){cfg.firstRide=false;cfg.stackCoupons=false;}
   if(cfg.startsAt>=cfg.endsAt)fail(400,'Campaign end must be after start');
   if(cfg.customerId){
     const user=await User.findByPk(cfg.customerId);
@@ -106,7 +108,13 @@ export const admin=wrap(async(req,res)=>{
   const redemption=await one(`SELECT COALESCE(SUM(-points),0) AS points
     FROM reward_entries WHERE kind IN ('REDEEM','RESTORE') AND (:branch IS NULL OR branch_id=:branch)
     AND (:customer IS NULL OR customer_id=:customer)`,filters);
-  res.json({rules,campaigns:campaigns.map(row=>({id:row.id,branchId:row.branch_id,code:row.code,active:Boolean(row.active),...json(row.config)})),
+  const userIds=[...new Set([...entries.flatMap(r=>[r.customerId,r.actorId]),...uses.map(r=>r.customerId)].filter(Boolean))];
+  const people=userIds.length?await User.findAll({where:{id:userIds},attributes:['id','name'],raw:true}):[];
+  const names=new Map(people.map(u=>[String(u.id),u.name]));
+  const branches=await Branch.findAll({where:branch?{id:branch}:{},attributes:['id','name'],raw:true});
+  const branchNames=new Map(branches.map(b=>[String(b.id),b.name]));
+  for(const r of [...entries,...uses]){r.customerName=names.get(String(r.customerId))||null;if(r.actorId)r.actorName=names.get(String(r.actorId))||null;if(r.branchId)r.branchName=branchNames.get(String(r.branchId))||null;}
+  res.json({rules,branches,campaigns:campaigns.map(row=>({id:row.id,branchId:row.branch_id,branchName:branchNames.get(String(row.branch_id))||null,code:row.code,active:Boolean(row.active),...json(row.config)})),
     entries,uses,totals:{...totals,redeemedPoints:Number(redemption.points)},nextBefore:entries.length===100?entries.at(-1).id:null,enabled:enabled()});
 });
 export const adjustment=wrap(async(req,res)=>{

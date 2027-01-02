@@ -337,7 +337,7 @@ export const editDetails = wrap(async (req, res) => {
       const classification=businessInput(req,profile);
       if(Object.keys(classification).length){
        await ensureNoActiveRide(driverId,transaction);
-       if(await Assignment.count({where:{driverId,active:true,endsAt:{[Op.gt]:new Date()}},transaction}))fail(409,'End vehicle assignments before changing business configuration');
+       if(await Assignment.count({where:{driverId,active:true,[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:new Date()}}]},transaction}))fail(409,'End vehicle assignments before changing business configuration');
        Object.assign(fields,classification,{available:false});
       }
       if (!user.active) fail(409,'Inactive driver cannot be edited');
@@ -345,7 +345,7 @@ export const editDetails = wrap(async (req, res) => {
       if (branchChanged) {
         branchGuard(req,changes.branchId);
         if (!(await Branch.findByPk(changes.branchId,{transaction}))?.active) fail(400,'Choose an active branch');
-        if (await DriverShift.count({where:{driverId,active:true},transaction}) || await Assignment.count({where:{driverId,active:true,endsAt:{[Op.gt]:new Date()}},transaction})) fail(409,'End duty and current/future vehicle assignments before transferring branch');
+        if (await DriverShift.count({where:{driverId,active:true},transaction}) || await Assignment.count({where:{driverId,active:true,[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:new Date()}}]},transaction})) fail(409,'End duty and current/future vehicle assignments before transferring branch');
       }
       const changedIdentity = ['name','mobile'].some(k => changes[k] !== undefined && changes[k] !== user[k]);
       const reviewFields = ['licenseNumber','licenseExpiry','licenseClasses','aadhaarLast4','dateOfBirth','backgroundCheckStatus','backgroundCheckDate'];
@@ -387,7 +387,7 @@ export const archive = wrap(async (req,res) => {
     await user.update({active:false,tokenVersion:user.tokenVersion+1},{transaction});
     await profile.update({adminEnabled:false,available:false},{transaction});
     await DriverShift.update({active:false,endsAt:new Date()},{where:{driverId:user.id,active:true},transaction});
-    await Assignment.update({active:false},{where:{driverId:user.id,active:true,endsAt:{[Op.gt]:new Date()}},transaction});
+    await Assignment.update({active:false},{where:{driverId:user.id,active:true,[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:new Date()}}]},transaction});
     await recordDriverAudit(req,transaction,'DRIVER_ARCHIVED',profile.id,{active:true},{active:false,driverId:user.id});
     return user.id;
   });
@@ -444,7 +444,7 @@ export const live = wrap(async (req, res) => {
     User.findAll({where:{...where,role:'DRIVER',active:true},attributes:['id','name','branchId']}),
     DriverLocation.findAll({where}),ManualDriverPosition.findAll({where}),
     Ride.findAll({where:{...where,status:{[Op.in]:['ASSIGNED','ARRIVING','IN_PROGRESS']}},attributes:['assignedDriverId','vehicleId']}),
-    Assignment.findAll({where:{...where,active:true,startsAt:{[Op.lte]:new Date()},endsAt:{[Op.gt]:new Date()}},order:[['startsAt','DESC']]})
+    Assignment.findAll({where:{...where,active:true,startsAt:{[Op.lte]:new Date()},[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:new Date()}}]},order:[['startsAt','DESC']]})
   ]);
   const gpsBy=new Map(rows.map(x=>[Number(x.driverId),x])),manualBy=new Map(manual.map(x=>[Number(x.driverId),x])),busy=new Set(trips.map(x=>Number(x.assignedDriverId)));
   const now=Date.now(),ttl=Math.max(1,Math.min(Number(process.env.LOCATION_STALE_SECONDS)||120,process.env.NODE_ENV==='development'?86400:120));

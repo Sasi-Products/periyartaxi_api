@@ -1,3 +1,6 @@
+import {enabled as partnerWalletEnabled,partnerFor,debitCommission,priorCommission} from '../partner/ledger.js';
+import {legacyCommission} from '../phase1/rideCommissionPolicy.js';
+import {normalizeServiceRequirements} from '../services/serviceRequirements.js';
 import {paymentPresentation} from '../phase1/paymentPresentation.js';
 import {displayAddresses} from '../services/rideAddresses.js';
 import {getRoute} from '../services/googleMaps.js';
@@ -78,6 +81,8 @@ export const bookingOptions = wrap(async(req,res)=>{
 });
 
 export const quote = wrap(async (req, res) => {
+  requireOperatorReporting(req);
+  normalizeServiceRequirements(req.body.service,req.body.serviceDetails);
   const result = await buildQuote(req, req.body);
   await priceRewards(req.user.role==='CUSTOMER'?req.user.id:null,req.body,result,undefined,undefined,req);
   let fleetSeats = null;
@@ -116,6 +121,10 @@ async function quoteAvailability(body,result){
   return {status:candidates.length>=requested?'DRIVERS_AVAILABLE':'NO_DRIVERS_NOW',eligibleDrivers:candidates.length};
 }
 
+function requireOperatorReporting(req){
+  if (['ADMIN','SUPER_ADMIN'].includes(req.user.role) && !req.body.scheduledAt) fail(400,'Driver reporting date and time (IST) is required');
+}
+
 export const create = wrap(async (req, res) => {
   if(req.body.businessModel&&!['COMPANY','ATTACHED','ACTING','REVIEW_REQUIRED'].includes(req.body.businessModel))fail(400,'Invalid business model');
   if(req.body.businessModel==='ACTING'&&req.body.service!=='DRIVER_RENT')fail(400,'Acting Driver uses DRIVER_RENT service');
@@ -123,6 +132,7 @@ export const create = wrap(async (req, res) => {
   if(req.body.bookingSource!=null&&!['CUSTOMER_MOBILE_APP','CUSTOMER_WEB','ADMIN_CRM'].includes(req.body.bookingSource))fail(400,'Unsupported booking source');
   const operator = ['SUPER_ADMIN', 'ADMIN'].includes(req.user.role);
   const service = req.body.service;
+  const serviceDetails=normalizeServiceRequirements(service,req.body.serviceDetails);
   const branchId = positive(req.body.branchId, 'branch ID');
   if (req.user.role === 'DRIVER') fail(403, 'Drivers cannot book rides');
   if (req.user.role === 'CUSTOMER' && req.body.forceManualRoute) fail(403, 'Distance cannot be overridden');
@@ -132,6 +142,7 @@ export const create = wrap(async (req, res) => {
   const hash=key ? digest(bookingPayload(req.body)) : null;
   const replay=key && await scopedRequest(req,key,hash);
   if (replay) return res.status(200).json({ride:serializeRide(replay),replayed:true});
+  requireOperatorReporting(req);
   const paymentPreference=req.body.paymentPreference ?? 'CASH';
   if (!['CASH','RAZORPAY','WALLET'].includes(paymentPreference)) fail(400,'Choose Cash, Razorpay or Wallet');
   if (registrationOnlyUser(req.user) && paymentPreference !== 'CASH') {
@@ -223,7 +234,7 @@ export const create = wrap(async (req, res) => {
     bookingSource: bookingSource(req),
     businessModel: service==='DRIVER_RENT'?'ACTING':(req.body.businessModel||'REVIEW_REQUIRED'),
     notes: req.body.notes || null,
-    metadata: { scheduleUtc:{scheduledAt:scheduledAt.toISOString(),returnAt:returnAt?.toISOString()??null},
+    metadata: { ...(serviceDetails?{serviceDetails}:{}), scheduleUtc:{scheduledAt:scheduledAt.toISOString(),returnAt:returnAt?.toISOString()??null},
       settlementMode:'CUSTOMER_ROUTE', bookingChannel: operator ? req.user.role : 'APP', passengerNoPhone: (operator || req.body.bookingFor === 'OTHERS') && req.body.passengerNoPhone === true, bookedForOthers: req.body.bookingFor === 'OTHERS' }
   };
   if (['LOCAL', 'LOCAL_PACKAGE', 'OUTSTATION'].includes(service) && !data.vehicleType) fail(400, 'Vehicle category required');
@@ -321,6 +332,10 @@ export const list =wrap(async(req,res)=>{let where={};const u=req.user;if(u.role
  if(u.role==='ADMIN')where.branchId=u.branchId;
  if(u.role==='DRIVER'){const ids=(await RideDriver.findAll({where:{driverId:u.id},attributes:['rideId']})).map(x=>x.rideId);where.id={[Op.in]:ids}}
  if(req.query.status)where.status=req.query.status;if(req.query.service)where.service=req.query.service;
+ if(['ADMIN','SUPER_ADMIN'].includes(u.role)){
+  if(req.query.vehicleId!=null){const id=positive(req.query.vehicleId,'vehicle');where.vehicleId=id;}
+  if(req.query.driverId!=null){const id=positive(req.query.driverId,'driver');where[Op.or]=[{assignedDriverId:id},{id:{[Op.in]:_pkg_sequelize.literal('(SELECT ride_id FROM ride_drivers WHERE driver_id = '+id+')')}}];}
+ }
  if(req.query.rideId!=null){const id=positive(req.query.rideId,'booking ID');if(u.role==='DRIVER'){where[Op.and]=[{id}]}else where.id=id;}
  if(u.role==='CUSTOMER' && req.query.active==='true') {
   where.status = {[Op.in]: ['REQUESTED', 'SEARCHING', 'OFFERED', 'NO_DRIVER', 'ASSIGNED', 'ARRIVING', 'IN_PROGRESS']};
@@ -367,7 +382,8 @@ export const one = wrap(async (req, res) => {
   const [data] = ['CUSTOMER','DRIVER'].includes(req.user.role)?await paymentPresentation([base]):[base];
   res.set('Cache-Control','private, no-store');
   data.pickup=normalizedPoint(ride.pickup);data.dropoff=normalizedPoint(ride.dropoff);
-  if(ride.phase2SnapshotId){const snap=await TripFinancialSnapshot.findByPk(ride.phase2SnapshotId);if(snap){const financialViewer=req.user.role==='SUPER_ADMIN'||req.user.role==='DRIVER'||hasPermission(req.user,'payments.manage');if(financialViewer){const obligation=await TripWalletObligation.findOne({where:{snapshotId:snap.id}});data.invoice={...snap.calculation,walletCollectionStatus:obligation?.status||'NOT_REQUIRED'};}else data.invoice=publicInvoice(snap.calculation);}}
+  if(ride.phase2SnapshotId){const snap=await TripFinancialSnapshot.findByPk(ride.phase2SnapshotId);if(snap){const financialViewer=req.user.role==='SUPER_ADMIN'||req.user.role==='DRIVER'||hasPermission(req.user,'payments.manage');if(financialViewer){const obligation=await TripWalletObligation.findOne({where:{snapshotId:snap.id}});const ctx=typeof snap.context==='string'?JSON.parse(snap.context):snap.context;data.invoice={...snap.calculation,...(ctx?.partnerOwnerId?{partnerCommission:ctx.partnerCommission,driverWalletDeduction:ctx.driverResidualObligation,commissionPayer:'PARTNER'}:{}),walletCollectionStatus:obligation?.status||'NOT_REQUIRED'};}else data.invoice=publicInvoice(snap.calculation);}}
+  if(!ride.phase2SnapshotId&&(req.user.role==='DRIVER'||req.user.role==='SUPER_ADMIN'||hasPermission(req.user,'payments.manage'))){const posted=await priorCommission(ride.id);if(posted)data.invoice={commissionPayer:'PARTNER',partnerCommission:(Number(-BigInt(posted.amountPaise))/100).toFixed(2),driverWalletDeduction:'0.00',finalCustomerPayable:ride.finalFare,walletCollectionStatus:'NOT_REQUIRED'};}
   const [charges, events, payments, driver, vehicle, customer, review] = await Promise.all([
     RideCharge.findAll({where: {rideId: ride.id}}),
     RideEvent.findAll({where: {rideId: ride.id}, order: [['id', 'DESC']], limit: 100}),
@@ -620,6 +636,7 @@ export const finish=wrap(async(req,res)=>{
         fail(422,'Verify passenger kilometres and confirm the passenger route stayed inside the branch');
       metadata.openRouteWithinBoundary=true;
     }
+    metadata.partnerWalletAtCompletion=partnerWalletEnabled();
     await locked.update({status:'COMPLETED',endedAt,metadata},{transaction});
     await RideWaitInterval.update({endedAt},{where:{rideId:locked.id,endedAt:null,status:'PENDING'},transaction});
     await RideEvent.create({rideId:locked.id,actorId:req.user.id,event:'TRIP_COMPLETED',payload:{verification,manualDistance:metadata.verifiedDistanceKm??null}},{transaction});
@@ -627,6 +644,7 @@ export const finish=wrap(async(req,res)=>{
     if(result.depotDistance?.status==='REQUIRES_RETURN_ROUTE_REVIEW') {
       if(driverWalletEnabled())fail(409,'Resolve depot return route before wallet settlement');
     }
+    if(!locked.phase2SnapshotId){const ownerId=await partnerFor(locked,transaction);if(ownerId)await debitCommission(locked,ownerId,legacyCommission(locked),transaction,req.user.id);}
     await creditTrip(locked,transaction);
     await RideDriver.update({status:'COMPLETED'},{where:{rideId:locked.id,status:'ASSIGNED'},transaction});
   });

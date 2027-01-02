@@ -1,0 +1,8 @@
+# Periyar Taxi — corporate CRM operations update
+Merge the source overlays into the corresponding existing project roots. Do not replace .env or database. Back up source and DB before merging. This update relies on the schema in the supplied SQL dump; run the separate read-only SQL preflight before deploying.
+- Booking: new structured CRM-only valet and driver-rental operational briefs, persisted in rides.metadata and reviewed on quote/booking. Legacy clients can omit these fields. Pricing and dispatch logic unchanged; preferences do not guarantee staffing or change fares.
+- Driver history: directory and server-paged trips (including ride_drivers participants), recorded assignments, model changes and permission-gated attendance/payroll.
+- Partner history: existing attached_vehicle_owners identity, multiple drivers and vehicles; historical ride/assignment attribution is based on recorded attached_owner_id, not inferred current ownership. New link events are audited. Super Admin links unlinked eligible attached records and can classify a review-required driver with same-branch partner. Active assignments/trips and existing partner transfers block linking. No automatic reassignment or payment change.
+- Attendance: duplicate export removed and auto summary disabled; payroll explicit summary only; export toolbar moved outside filter grid. Shared CSS polish and new responsive pages. Existing CRM theme retained.
+- Export in entity history applies to the current 25-record server page; filters affect full query.
+- Validation: Node syntax checks; service requirements unit tests; Vite production build. No live DB or authenticated browser integration test performed.

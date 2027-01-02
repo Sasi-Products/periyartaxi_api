@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
  multipleModelEligibility:null, farePolicy:null, otherSourcePlatformFees:null,
 });
 export function reject(message,status=422){throw Object.assign(new Error(message),{status});}
-export function eligibility(model){return {businessModel:model||'REVIEW_REQUIRED',payrollEligible:model==='COMPANY',walletEligible:['ATTACHED','ACTING'].includes(model),actingServiceEligible:model==='ACTING',paymentRecipient:model==='COMPANY'?'COMPANY':['ATTACHED','ACTING'].includes(model)?'DRIVER':null};}
+export function eligibility(model){return {businessModel:model||'REVIEW_REQUIRED',payrollEligible:model==='COMPANY',walletEligible:['COMPANY','ATTACHED','ACTING'].includes(model),actingServiceEligible:model==='ACTING',paymentRecipient:model==='COMPANY'?'COMPANY':['ATTACHED','ACTING'].includes(model)?'DRIVER':null};}
 export function validateSettings(input){
  if(!input||typeof input!=='object'||Array.isArray(input))reject('Settings object required',400);
  for(const k of Object.keys(input))if(!(k in DEFAULT_SETTINGS))reject(`Unknown setting: ${k}`,400);
@@ -40,8 +40,7 @@ export function compatible(profile,vehicle,service,model){
  // Preserve the existing vehicle-free VALET service for classified non-acting drivers.
  if(service==='VALET'&&!vehicle)return true;
  if(!vehicle)reject('Vehicle assignment required');
- if(vehicle.ownershipType!==p)reject('Driver and vehicle business models are incompatible');
- if(p==='ATTACHED'&&(!profile.attachedOwnerId||Number(profile.attachedOwnerId)!==Number(vehicle.attachedOwnerId)))reject('Driver and vehicle must have the same attached owner');
+
  return true;
 }
 export function overtimePaise(workedMinutes,dailyMinutes,rate){

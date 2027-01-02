@@ -48,7 +48,7 @@ export async function inspectDrivers(ride,transaction,{previewPositions=false,dr
   let vehicle=null,vehicleId=null;
   const service=ride.service||(p.businessModel==='ACTING'?'DRIVER_RENT':'LOCAL');
   if(!['DRIVER_RENT','VALET'].includes(service)){
-   const a=await Assignment.findOne({transaction,where:{driverId:u.id,branchId:ride.branchId,active:true,startsAt:{[Op.lte]:at},endsAt:{[Op.gt]:at}},order:[['endsAt','DESC']]});
+   const a=await Assignment.findOne({transaction,where:{driverId:u.id,branchId:ride.branchId,active:true,startsAt:{[Op.lte]:at},[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:at}}]},order:[['endsAt','DESC']]});
    const previous=a||await Assignment.findOne({transaction,where:{driverId:u.id,branchId:ride.branchId},order:[['endsAt','DESC']]});
    if(previous)vehicle=await Vehicle.findByPk(previous.vehicleId,{transaction});
    if(!a)add(previous&&new Date(previous.endsAt)<=at?'Car assignment expired; renew in Car Assignments':'No active car assignment for pickup time');

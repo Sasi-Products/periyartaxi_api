@@ -6,6 +6,7 @@ const router = express.Router();
 router.use(auth, adminOnly('vehicles.manage'));
 router.get('/', c.list);
 router.post('/', c.add);
+router.get('/:id/history', c.carHistory);
 router.get('/:id', c.get);
 router.patch('/:id', c.update);
 router.post('/:id/verify', c.verify);

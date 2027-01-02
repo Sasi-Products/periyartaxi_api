@@ -8,7 +8,7 @@ export default (sequelize) => {
   vehicleId: {type: DataTypes.INTEGER.UNSIGNED,allowNull:false},
   branchId: {type: DataTypes.INTEGER.UNSIGNED,allowNull:false},
   startsAt: {type: DataTypes.DATE,allowNull:false},
-  endsAt: {type: DataTypes.DATE,allowNull:false},
+  endsAt: {type: DataTypes.DATE,allowNull:true},
   active: {type: DataTypes.BOOLEAN,defaultValue:true}
  }, { sequelize, modelName: 'Assignment', tableName: 'assignments' });
  return Assignment;

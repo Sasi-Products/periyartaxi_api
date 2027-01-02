@@ -1,3 +1,5 @@
+import {directory,history,linkPartnerAsset} from '../controllers/entityHistoryController.js';
+import { serviceWorkspace } from '../controllers/serviceWorkspaceController.js';
 import { requireApprovedDriver } from '../middleware/driverApproval.js';
 import express from 'express';
 import rateLimit from "express-rate-limit";
@@ -8,6 +10,12 @@ import { auth, role, adminOnly } from "../middleware/auth.js";
 const startLimit=rateLimit({windowMs:15*60*1000,limit:12,standardHeaders:'draft-7',legacyHeaders:false});const r=express.Router();
 r.use(auth,requireApprovedDriver);
 const liveLimit=rateLimit({windowMs:60000,limit:45,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-7',legacyHeaders:false});
+r.get('/history/drivers',adminOnly('drivers.manage'),directory('drivers'));
+r.get('/history/drivers/:id',adminOnly('drivers.manage'),history('drivers'));
+r.get('/history/partners',adminOnly('owners.manage'),directory('partners'));
+r.get('/history/partners/:id',adminOnly('owners.manage'),history('partners'));
+r.post('/history/partners/:id/link',adminOnly('owners.manage'),linkPartnerAsset);
+r.get('/service-workspace',adminOnly('trips.view'),serviceWorkspace);
 r.get('/nearby',role('CUSTOMER'),liveLimit,live.nearby);
 r.get('/:id/messages',role('CUSTOMER','DRIVER'),live.messages);
 r.post('/:id/messages',role('CUSTOMER','DRIVER'),liveLimit,live.send);

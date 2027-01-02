@@ -1,3 +1,4 @@
+import {priorCommission} from '../partner/ledger.js';
 import {DriverWalletTransaction as Ledger} from '../models/index.js';
 import {lockWallet,change} from '../services/driverWallet.js';
 import {minor} from '../finance/engine.js';
@@ -8,6 +9,7 @@ export {legacyCommission};
 // Caller holds the trip lock. Pending deductions never reduce the available balance until funded.
 export async function collectLegacyCommission(ride,transaction){
  if(ride.paymentStatus!=='PAID'||!['ATTACHED','ACTING'].includes(ride.businessModel))return null;
+ if(await priorCommission(ride.id,transaction))return {status:'SETTLED',payer:'PARTNER'};
  const amount=legacyCommission(ride);if(minor(amount)===0n)return null;
  const ref='ride-upi-commission-'+ride.id;
  let row=await Ledger.findOne({where:{driverId:ride.assignedDriverId,type:'DEDUCTION',referenceId:ref},transaction,lock:transaction.LOCK.UPDATE});

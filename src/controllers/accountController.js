@@ -3,7 +3,7 @@ import {inputLanguage,requireLanguage,legacyLanguage} from '../utils/i18n.js';
 import {audit} from '../services/audit.js';
 import crypto from 'node:crypto';
 import { Op, QueryTypes } from 'sequelize';
-import { AuditLog, CustomerProfile, CustomerSession, Ride, User, sequelize } from '../models/index.js';
+import { AuditLog, Branch, CustomerProfile, CustomerSession, Ride, User, sequelize } from '../models/index.js';
 import { findCustomerByPhone, sameMobile } from '../services/customerAccess.js';
 import { sessionEvents } from '../services/customerSessions.js';
 import { cachedPickupEta } from '../services/pickupEstimate.js';
@@ -145,7 +145,19 @@ export const listSupport=wrap(async(req,res)=>{
   const records=await rows(`SELECT ${supportFields}${req.staff?',user_id AS customerId,branch_id AS branchId':''}
     FROM customer_support_requests WHERE ${where} AND id < :before ORDER BY id DESC LIMIT 31`,
     {userId:req.user.id,before,branch:req.user.role==='ADMIN'?positive(req.user.branchId):null});
-  res.json({requests:records.slice(0,30),nextBefore:records.length>30?records[29].id:null});
+  const requests=records.slice(0,30);
+  if(req.staff){
+    const ids=key=>[...new Set(requests.map(r=>r[key]).filter(Boolean))];
+    const [customers,rides,branches]=await Promise.all([
+      User.findAll({where:{id:ids('customerId'),role:'CUSTOMER'},attributes:['id','name','mobile'],raw:true}),
+      Ride.findAll({where:{id:ids('rideId'),...(req.user.role==='ADMIN'?{branchId:req.user.branchId}:{})},attributes:['id','customerId','service','pickupAddress','dropoffAddress'],raw:true}),
+      Branch.findAll({where:{id:ids('branchId')},attributes:['id','name'],raw:true})
+    ]);
+    const map=rows=>new Map(rows.map(r=>[String(r.id),r]));
+    const people=map(customers),bookings=map(rides),locations=map(branches);
+    for(const r of requests){const customer=people.get(String(r.customerId)),ride=bookings.get(String(r.rideId));r.customerName=customer?.name||null;r.customerMobile=customer?.mobile||null;r.branchName=locations.get(String(r.branchId))?.name||null;if(ride&&Number(ride.customerId)===Number(r.customerId)){r.bookingService=ride.service;r.bookingRoute=[ride.pickupAddress,ride.dropoffAddress].filter(Boolean).join(' → ');}}
+  }
+  res.json({requests,nextBefore:records.length>30?records[29].id:null});
 });
 export const staffSupport=(req,_res,next)=>{req.staff=true;next()};
 export const createSupport=wrap(async(req,res)=>{

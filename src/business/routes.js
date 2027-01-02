@@ -27,7 +27,7 @@ r.post('/settings',superOnly,wrap(async(req,res)=>{
   await log(req,transaction,'BUSINESS_SETTINGS_VERSION_CREATED','BusinessFinancialSettingsVersion',v.id,latest?.config||null,mergedConfig);return v;
  });res.status(201).json(result);
 }));
-r.get('/owners',(req,res,next)=>['owners.manage','drivers.manage','vehicles.manage'].some(p=>hasPermission(req.user,p))?next():next(Object.assign(new Error('Operational permission required'),{status:403})),wrap(async(req,res)=>{res.json(await Owner.findAll({where:req.user.role==='ADMIN'?{branchId:req.user.branchId}:{},order:[['id','DESC']]}));}));
+r.get('/owners',(req,res,next)=>['owners.manage','drivers.manage','vehicles.manage'].some(p=>hasPermission(req.user,p))?next():next(Object.assign(new Error('Operational permission required'),{status:403})),wrap(async(req,res)=>{res.json(await Owner.findAll({where:req.user.role==='ADMIN'?{branchId:req.user.branchId}:{},attributes:hasPermission(req.user,'owners.manage')?undefined:['id','name','mobile','branchId','active'],order:[['id','DESC']]}));}));
 r.get('/owners/:id/relationships',adminOnly('owners.manage'),wrap(async(req,res)=>{
  const owner=await Owner.findByPk(positive(req.params.id));if(!owner)fail(404,'Owner not found');branchGuard(req,owner.branchId);
  const profiles=await DriverProfile.findAll({where:{attachedOwnerId:owner.id},attributes:['userId','businessModel','verification','available']});
@@ -41,7 +41,22 @@ r.get('/owners/:id/relationships',adminOnly('owners.manage'),wrap(async(req,res)
  const pastVehicles=pastVehicleIds.length?await Vehicle.findAll({where:{id:pastVehicleIds},attributes:['id','registration']}):[];
  res.json({owner,drivers:profiles.map(p=>({...p.toJSON(),name:people.find(u=>u.id===p.userId)?.name||'Unavailable'})),vehicles,assignments:{items:assignments.rows.map(a=>({...a.toJSON(),driver:people.find(u=>u.id===a.driverId)?.name||'Unavailable',vehicle:pastVehicles.find(v=>v.id===a.vehicleId)?.registration||'Unavailable'})),total:assignments.count,page,pageSize:50}});
 }));
-function ownerValues(req){const b=req.body;const name=String(b.name||'').trim(),mobile=String(b.mobile||'').trim();if(name.length<2||name.length>140||!/^\+?[0-9]{10,15}$/.test(mobile))fail(400,'Owner name and valid mobile required');const branchId=positive(b.branchId,'branch');branchGuard(req,branchId);return {name,mobile,branchId};}
+function ownerValues(req){const b=req.body;const name=String(b.name||'').trim(),mobile=String(b.mobile||'').trim();if(name.length<2||name.length>140||!/^\+?[0-9]{10,15}$/.test(mobile))fail(400,'Owner name and valid mobile required');const branchId=positive(b.branchId,'branch');branchGuard(req,branchId);const values={name,mobile,branchId};
+ if(b.partnerDetails!==undefined){
+  const d=b.partnerDetails;if(!d||typeof d!=='object'||Array.isArray(d))fail(400,'Invalid partner details');
+  const fields={companyName:140,contactPerson:140,alternateMobile:20,email:150,address:300,city:80,state:80,pincode:10,panLast4:4,gstin:15,agreementDate:10,notes:500};
+  const out={};
+  for(const [key,max] of Object.entries(fields)){const value=d[key];if(value==null||value==='')continue;if(typeof value!=='string'||value.trim().length>max)fail(400,'Invalid '+key);out[key]=value.trim();}
+  if(out.alternateMobile&&!/^\+?[0-9]{10,15}$/.test(out.alternateMobile))fail(400,'Invalid alternate mobile');
+  if(out.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email))fail(400,'Invalid email');
+  if(out.pincode&&!/^\d{6}$/.test(out.pincode))fail(400,'Invalid PIN code');
+  if(out.gstin&&!/^[0-9A-Z]{15}$/.test(out.gstin))fail(400,'Invalid GSTIN format');
+  if(out.panLast4&&!/^[A-Z0-9]{4}$/.test(out.panLast4))fail(400,'Enter only last four PAN characters');
+  if(out.agreementDate&&(!/^\d{4}-\d{2}-\d{2}$/.test(out.agreementDate)||!Number.isFinite(Date.parse(out.agreementDate))||new Date(out.agreementDate).toISOString().slice(0,10)!==out.agreementDate))fail(400,'Invalid agreement date');
+  const type=d.type||'INDIVIDUAL';if(!['INDIVIDUAL','PROPRIETORSHIP','PARTNERSHIP','COMPANY','OTHER'].includes(type))fail(400,'Invalid partner type');
+  values.partnerDetails={...out,type};
+ }
+ return values;}
 r.post('/owners',adminOnly('owners.manage'),wrap(async(req,res)=>{
  const values=ownerValues(req);const v=await db.transaction(async transaction=>{const o=await Owner.create(values,{transaction});await log(req,transaction,'ATTACHED_OWNER_CREATED','AttachedVehicleOwner',o.id,null,o.toJSON());return o});res.status(201).json(v);
 }));
@@ -68,7 +83,8 @@ r.put('/drivers/:id',superOnly,wrap(async(req,res)=>{
   const u=await User.findByPk(positive(req.params.id),{transaction,lock:transaction.LOCK.UPDATE});if(!u||u.role!=='DRIVER')fail(404,'Driver not found');
   const p=await DriverProfile.findOne({where:{userId:u.id},transaction,lock:transaction.LOCK.UPDATE});if(!p)fail(404,'Profile not found');
   if(await Ride.count({where:{assignedDriverId:u.id,status:{[Op.in]:['ASSIGNED','ARRIVING','IN_PROGRESS']}},transaction})||await RideDriver.count({where:{driverId:u.id,status:'ASSIGNED'},transaction}))fail(409,'Finish assigned trips before reclassification');
-  if(await Assignment.count({where:{driverId:u.id,active:true,endsAt:{[Op.gt]:new Date()}},transaction}))fail(409,'End active or future vehicle assignments before reclassification');
+  if(await Assignment.count({where:{driverId:u.id,active:true,[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:new Date()}}]},transaction}))fail(409,'End active or future vehicle assignments before reclassification');
+  if(ownerId){const owner=await Owner.findByPk(ownerId,{transaction,lock:transaction.LOCK.UPDATE});if(!owner||!owner.active||Number(owner.branchId)!==Number(u.branchId))fail(400,'Choose an active partner in the driver branch');}
   const before={businessModel:p.businessModel,attachedOwnerId:p.attachedOwnerId,dailyWorkMinutes:p.dailyWorkMinutes,companyOvertimeRate:p.companyOvertimeRate};
   const values={businessModel:model,attachedOwnerId:ownerId,dailyWorkMinutes:daily,companyOvertimeRate:rate,kind:model==='ACTING'?'ACTING':p.kind==='ACTING'?'PERMANENT':p.kind,available:false};
   await p.update(values,{transaction});await History.create({driverProfileId:p.id,...values,updatedBy:req.user.id,effectiveAt:new Date()},{transaction});

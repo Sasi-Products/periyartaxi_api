@@ -1,3 +1,4 @@
+import {firstNAvailable} from './firstRidePolicy.js';
 import {quoteFinance,prepareTariff} from '../finance/service.js';
 import { registrationOnlyUser } from './registrationToastPolicy.js';
 import { QueryTypes } from 'sequelize';
@@ -80,6 +81,12 @@ async function limits(offer,cfg,customer,t){
   const record=await one(`SELECT COUNT(*) AS total,COALESCE(SUM(customer_id=:customer),0) AS mine FROM offer_uses
     WHERE offer_id=:id AND status='APPLIED'`,{customer,id:offer.id},t);
   if(cfg.totalLimit&&Number(record.total)>=cfg.totalLimit||cfg.perCustomerLimit&&Number(record.mine)>=cfg.perCustomerLimit)return false;
+  // New first-N policy counts every non-cancelled booking, including pending reservations.
+  // Customer row is locked by the booking transaction before this check.
+  if(cfg.firstRideCount>0){
+    const used=await one("SELECT COUNT(*) AS count FROM rides WHERE customer_id=:customer AND status<>'CANCELLED'",{customer},t);
+    return firstNAvailable(cfg.firstRideCount,used.count);
+  }
   if(!cfg.firstRide)return true;
   const first=await one(`SELECT
     EXISTS(SELECT 1 FROM rides WHERE customer_id=:customer AND status='COMPLETED' AND payment_status='PAID') AS paid,
@@ -123,12 +130,12 @@ async function tariffRewards(customer,body,result,t){
     const cfg=json(offer.config);
     if(!offerEligible(offer,cfg,customer,{branchId:Number(body.branchId),service:result.estimate.service,vehicleType:String(result.estimate.service==='DRIVER_RENT'?body.customerVehicle?.category||'':body.vehicleType||'')})
       ||basePaise<cfg.minFarePaise||!await limits(offer,cfg,customer,t))fail(422,'Coupon conditions are not met');
-    if((codes.length>1&&!cfg.stackCoupons)||(points>0&&!cfg.stackRewards)||(cfg.firstRide&&codes.length>1))
+    if((codes.length>1&&!cfg.stackCoupons)||(points>0&&!cfg.stackRewards)||((cfg.firstRide||cfg.firstRideCount>0)&&codes.length>1))
       fail(422,'This coupon cannot be combined with the selected promotion');
     const computed=cfg.type==='FIXED'?cfg.value:Number(BigInt(remaining)*BigInt(cfg.value)/10000n);
     const discount=Math.min(remaining,computed,cfg.maxDiscountPaise||remaining);
     if(!discount)fail(422,'Coupon does not reduce this fare');
-    coupons.push({id:offer.id,code,discountPaise:discount,firstRide:cfg.firstRide});
+    coupons.push({id:offer.id,code,discountPaise:discount,firstRide:cfg.firstRide===true});
     remaining-=discount;
   }
   let rewardDiscountPaise=0;

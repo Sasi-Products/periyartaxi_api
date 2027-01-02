@@ -33,13 +33,13 @@ export const wallet=wrap(async(req,res)=>{
  const settings=await walletSettings(transaction);
  const profile=await BusinessDriverProfile.findOne({where:{userId:id},transaction});
  const version=await applicableVersion(sequelize,transaction);
- const centralCommission=profile?.businessModel==='ATTACHED'?version?.config?.attachedCommissionPct:profile?.businessModel==='ACTING'?version?.config?.actingCommissionPct:null;
- return {min_payout_amount:settings.min_payout_amount,commission_bps:centralCommission==null?null:paise(centralCommission),business_model:profile?.businessModel||'REVIEW_REQUIRED',wallet_eligible:['ATTACHED','ACTING'].includes(profile?.businessModel),available_balance:w.availableBalance,pending_payout_balance:w.pendingPayoutBalance,total_earned:w.totalEarned,currency:'INR',today_earnings:await sum(day),week_earnings:await sum(week),month_earnings:await sum(month),saved_payout_method:mask(saved),transactions:rows.rows,total:rows.count,page:p};
+ const centralCommission=['COMPANY','ATTACHED'].includes(profile?.businessModel)?version?.config?.attachedCommissionPct:profile?.businessModel==='ACTING'?version?.config?.actingCommissionPct:null;
+ return {min_payout_amount:settings.min_payout_amount,commission_bps:centralCommission==null?null:paise(centralCommission),business_model:profile?.businessModel||'REVIEW_REQUIRED',wallet_eligible:['COMPANY','ATTACHED','ACTING'].includes(profile?.businessModel),available_balance:w.availableBalance,pending_payout_balance:w.pendingPayoutBalance,total_earned:w.totalEarned,currency:'INR',today_earnings:await sum(day),week_earnings:await sum(week),month_earnings:await sum(month),saved_payout_method:mask(saved),transactions:rows.rows,total:rows.count,page:p};
  });res.json(result);
 });
 export const deposit=wrap(async(req,res)=>{
  const profile=await BusinessDriverProfile.findOne({where:{userId:req.user.id}});
- if(!['ATTACHED','ACTING'].includes(profile?.businessModel))fail(422,'New wallet deposits require attached or acting driver classification');
+ if(!['COMPANY','ATTACHED','ACTING'].includes(profile?.businessModel))fail(422,'New wallet deposits require classified drivers');
  requireEnabled();const id=req.user.id,n=amount(req.body.amount),ref=key(req.body.requestKey);
  // Never mix synthetic credits with a real financial ledger.
  if(req.body.sandbox===true)fail(403,'Synthetic wallet credits are not supported in the financial ledger');
@@ -125,7 +125,7 @@ export const cashDeposit=wrap(async(req,res)=>{
  const result=await tx(async transaction=>{
   const w=await lockWallet(id,transaction);
   const profile=await BusinessDriverProfile.findOne({where:{userId:id},transaction});
-  if(!['ATTACHED','ACTING'].includes(profile?.businessModel))fail(422,'Only attached and acting drivers can fund this wallet');
+  if(!['COMPANY','ATTACHED','ACTING'].includes(profile?.businessModel))fail(422,'Only classified drivers can fund this wallet');
   const existing=await Ledger.findOne({where:{providerPaymentId:ref},transaction});
   if(existing){if(Number(existing.driverId)!==Number(id)||paise(existing.amount)!==n)fail(409,'Receipt already recorded');return existing;}
   await change(w,n,0,0,transaction);

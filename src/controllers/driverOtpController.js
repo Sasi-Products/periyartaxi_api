@@ -72,14 +72,12 @@ export const requestDriverOtp=wrap(async(req,res)=>{
  }
  if(supportMode())return res.json({message:'Contact your administrator for a sign-in code',expiresInSeconds:300});
  const result=await sequelize.transaction(async transaction=>{
-  const u=await find(m,transaction);if(!u)return null;
-  await u.reload({transaction,lock:transaction.LOCK.UPDATE});
-  return issue(u,m,transaction);
+  return issue(null,m,transaction);
  });
  if(result){
-  try{await sendSms('+91'+m,result.code)}catch{await result.row.destroy();fail(503,'Driver SMS delivery unavailable');}
+  try{await sendSms('+91'+m,result.code)}catch(error){console.error('[DRIVER OTP] SMS failed',error.message);await result.row.destroy();fail(503,'Driver SMS delivery unavailable');}
  }
- res.json({message:'If registered, a code has been sent',expiresInSeconds:300});
+ res.json({message:'OTP sent',expiresInSeconds:300});
 });
 export const issueDriverSupportOtp=wrap(async(req,res)=>{
  if(!supportMode())fail(503,'Driver support login disabled');
@@ -112,10 +110,13 @@ export const verifyDriverOtp=wrap(async(req,res)=>{
   if(!row||row.expiresAt<=new Date()||row.attempts>=5)return null;
   await row.increment('attempts',{transaction});
   if(!await bcrypt.compare(code,row.codeHash.slice(prefix.length)))return null;
-  const u=await find(m,transaction);if(!u)return null;
+  const matches=await User.findAll({where:{mobile:{[Op.in]:[m,'+91'+m,'91'+m]}},limit:2,transaction,lock:transaction.LOCK.UPDATE});
+  if(matches.length>1)fail(409,'Duplicate mobile identity');let u=matches[0];
+  if(u&&(!u.active||u.role!=='DRIVER'))fail(403,'Mobile belongs to another or disabled account');
+  if(!u){const branch=await Branch.findOne({where:{name:process.env.DEFAULT_BRANCH_NAME||'Erode',active:true},transaction});if(!branch)fail(503,'Default branch unavailable');u=await User.create({name:'New Driver',mobile:m,role:'DRIVER',branchId:branch.id,active:true,permissions:[],verifiedAt:new Date()},{transaction});await DriverProfile.create({userId:u.id,employeeCode:'PTD-'+String(u.id).padStart(5,'0'),verification:'NOT_SUBMITTED',businessModel:'REVIEW_REQUIRED',available:false,adminEnabled:false,backgroundCheckStatus:'NOT_STARTED'},{transaction});}
   await Otp.update({usedAt:new Date()},{where:scope(m),transaction});return u;
  });
  if(!user)fail(401,'Invalid or expired code');
- if(user.mustChangePassword)fail(403,'Ask your administrator to complete temporary password setup');
+ if(user.mustChangePassword)fail(403,'Existing account requires security review');
  return respondWithDriverToken(res,user);
 });

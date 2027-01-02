@@ -6,7 +6,7 @@ import { validPoint } from '../utils/geo.js';
 import { wrap, fail, positive } from '../utils/http.js';
 
 const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
-const shiftWhere=(u,now)=>({driverId:u.id,branchId:u.branchId,active:true,startsAt:{[Op.lte]:now},[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:now}}]});
+const shiftWhere=(u,now)=>({driverId:u.id,branchId:u.branchId,active:true,startsAt:{[Op.lte]:now},[Op.or]:[{endsAt:null},{[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:now}}]}]});
 const audit=(req,transaction,action,id,before,after)=>AuditLog.create({actorId:req.user.id,action,entity:'DriverProfile',entityId:String(id),before,after,ip:req.ip},{transaction});
 function checkRole(req){if(req.user?.role!=='SUPER_ADMIN')fail(403,'Super Admin only');}
 async function find(req,transaction){
@@ -36,7 +36,7 @@ function reason(req){const r=typeof req.body?.reason==='string'?req.body.reason.
 async function status(req){
   const {u,p}=await find(req);const now=new Date();
   const [branch,shift,gps,manual,assignment,occupied]=await Promise.all([
-    Branch.findByPk(u.branchId),DriverShift.findOne({where:shiftWhere(u,now),order:[['id','DESC']]}),DriverLocation.findOne({where:{driverId:u.id}}),ManualDriverPosition.findByPk(u.id),Assignment.findOne({where:{driverId:u.id,branchId:u.branchId,active:true,startsAt:{[Op.lte]:now},endsAt:{[Op.gt]:now}}}),busy(u),
+    Branch.findByPk(u.branchId),DriverShift.findOne({where:shiftWhere(u,now),order:[['id','DESC']]}),DriverLocation.findOne({where:{driverId:u.id}}),ManualDriverPosition.findByPk(u.id),Assignment.findOne({where:{driverId:u.id,branchId:u.branchId,active:true,startsAt:{[Op.lte]:now},[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:now}}]}}),busy(u),
   ]);
   const vehicle=assignment?await Vehicle.findByPk(assignment.vehicleId):null;
   const device=currentGps(gps,u.branchId,now.getTime(),(process.env.NODE_ENV === 'development'
@@ -68,7 +68,7 @@ export const setDuty=wrap(async(req,res)=>{
       // Clean expired active flags only; do not overwrite planned future shifts.
       await DriverShift.update({active:false},{where:{driverId:u.id,active:true,endsAt:{[Op.lte]:now}},transaction});
       const endsAt=new Date(now.getTime()+hours*3600000);
-      if(await DriverShift.count({where:{driverId:u.id,active:true,startsAt:{[Op.lt]:endsAt},[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:now}}]},transaction}))fail(409,'Driver has an overlapping duty shift');
+      if(await DriverShift.count({where:{driverId:u.id,active:true,startsAt:{[Op.lt]:endsAt},[Op.or]:[{endsAt:null},{[Op.or]:[{endsAt:null},{endsAt:{[Op.gt]:now}}]}]},transaction}))fail(409,'Driver has an overlapping duty shift');
       const created=await DriverShift.create({driverId:u.id,branchId:u.branchId,startsAt:now,endsAt,active:true},{transaction});
       await ManualDriverPosition.destroy({where:{driverId:u.id},transaction});await p.update({available:false},{transaction});after={...after,shiftId:created.id,endsAt,available:false};
     }else if(action==='END'){

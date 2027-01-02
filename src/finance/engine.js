@@ -31,8 +31,8 @@ export function calculate({components={},discount='0.00',businessModel,bookingSo
  if(!['COMPANY','ATTACHED','ACTING','UNASSIGNED'].includes(businessModel))fail('Business model must be reviewed before finalising');
  if(businessModel==='ACTING'&&service!=='DRIVER_RENT')fail('Acting driver requires DRIVER_RENT service');
  if(!['CUSTOMER_MOBILE_APP','ADMIN_CRM','CUSTOMER_WEB','LEGACY'].includes(bookingSource))fail('Configure the booking source');
- const pct=businessModel==='COMPANY'?null:businessModel==='ACTING'?settings.actingCommissionPct:businessModel==='ATTACHED'?settings.attachedCommissionPct:null;
- if(['ACTING','ATTACHED'].includes(businessModel)&&pct==null)fail('Configure this business model commission before calculating');
+ const pct=businessModel==='COMPANY'?settings.attachedCommissionPct:businessModel==='ACTING'?settings.actingCommissionPct:businessModel==='ATTACHED'?settings.attachedCommissionPct:null;
+ if(['COMPANY','ACTING','ATTACHED'].includes(businessModel)&&pct==null)fail('Configure this business model commission before calculating');
  const commissionBps=pct==null?0n:rateBps(pct),gstBps=rateBps(settings.customerGstPct);
  const sourceFee=bookingSource==='CUSTOMER_MOBILE_APP'?settings.customerAppPlatformFee:bookingSource==='ADMIN_CRM'?settings.adminCrmPlatformFee:settings.otherSourcePlatformFees?.[bookingSource];
  if(sourceFee==null)fail('Platform fee for this booking source is not configured');
@@ -73,19 +73,19 @@ export function calculate({components={},discount='0.00',businessModel,bookingSo
  if(rule.platformFeeTaxable){feeTax=rule.platformFeePricing==='INCLUSIVE'?fee-rounded(fee*10000n,10000n+feeGstBps):rounded(fee*feeGstBps,10000n);if(rule.platformFeePricing==='INCLUSIVE')feeNet-=feeTax;}
  const netTaxable=taxIndices.reduce((s,i)=>s+net[i],0n)+(rule.platformFeeTaxable?feeNet:0n);
  const eligibility=keys.map(k=>REQUIRED_ELIGIBLE.includes(k)?true:EXCLUDED.includes(k)?false:rule.commissionClassification?.[k]);
- for(let i=0;i<keys.length;i++)if(net[i]>0n&&eligibility[i]===undefined&&businessModel!=='COMPANY'&&businessModel!=='UNASSIGNED')fail(`Commission classification required for ${keys[i]}`);
+ for(let i=0;i<keys.length;i++)if(net[i]>0n&&eligibility[i]===undefined&&businessModel!=='UNASSIGNED')fail(`Commission classification required for ${keys[i]}`);
  const eligible=keys.reduce((s,_k,i)=>s+(eligibility[i]===true?net[i]:0n),0n);
- const commission=businessModel==='COMPANY'||businessModel==='UNASSIGNED'?0n:rounded(eligible*commissionBps,10000n);
+ const commission=businessModel==='UNASSIGNED'?0n:rounded(eligible*commissionBps,10000n);
  const gst=serviceTax+feeTax;
  let total=net.reduce((s,n)=>s+n,0n)+feeNet+gst;
  // Inclusive total reversals can differ by one paise in exclusive representation. Never silently drift.
  if(total>99999999999999n)fail('Invoice exceeds DECIMAL(14,2) storage limits');
  if(confirmedTotal!=null&&total!==minor(confirmedTotal))fail('Confirmed total cannot be represented exactly with this component/tax treatment; use inclusive pricing');
- const external=['ATTACHED','ACTING'].includes(businessModel),deduction=external?commission+gst+feeNet:0n;
+ const external=['ATTACHED','ACTING'].includes(businessModel),deduction=(external||businessModel==='COMPANY')?commission+gst+feeNet:0n;
  if(deduction>total)fail('Wallet obligation exceeds collected bill');
  const cgst=rule.taxMode==='CGST_SGST'?gst/2n:0n,sgst=rule.taxMode==='CGST_SGST'?gst-cgst:0n,igst=rule.taxMode==='IGST'?gst:0n;
  const breakdown=Object.fromEntries(keys.map((k,i)=>[k,{amount:decimal(gross[i]),discount:decimal(allocated[i]),netAmount:decimal(net[i]),taxable:taxable.has(k),commissionEligible:eligibility[i]===true}]));
- return {engineVersion:2,configVersionId,service,businessModel,bookingSource,preview,taxApprovalStatus:rule.caApproval?.approved===true?'APPROVED':'PENDING_CA_APPROVAL',pricing:rule.pricing,taxMode:rule.taxMode,components:breakdown,discounts:decimal(reductions),commissionEligibleAmount:decimal(eligible),taxableAmount:decimal(netTaxable),gstPercentage:decimal(gstBps),gstAmount:decimal(gst),cgstAmount:decimal(cgst),sgstAmount:decimal(sgst),igstAmount:decimal(igst),platformFee:decimal(feeNet),platformFeeGst:decimal(feeTax),platformFeeGstPercentage:decimal(feeGstBps),platformFeeCollected:decimal(feeNet+feeTax),finalCustomerPayable:decimal(total),commissionPercentage:businessModel==='COMPANY'?null:pct,periyarCommission:decimal(commission),driverWalletDeduction:decimal(deduction),paymentRecipient:businessModel==='COMPANY'?'COMPANY':external?'DRIVER':null,companyCollection:decimal(businessModel==='COMPANY'?total:0n),netRetainedByDriverOrOwner:external?decimal(total-deduction):null,currency:'INR'};
+ return {engineVersion:2,configVersionId,service,businessModel,bookingSource,preview,taxApprovalStatus:rule.caApproval?.approved===true?'APPROVED':'PENDING_CA_APPROVAL',pricing:rule.pricing,taxMode:rule.taxMode,components:breakdown,discounts:decimal(reductions),commissionEligibleAmount:decimal(eligible),taxableAmount:decimal(netTaxable),gstPercentage:decimal(gstBps),gstAmount:decimal(gst),cgstAmount:decimal(cgst),sgstAmount:decimal(sgst),igstAmount:decimal(igst),platformFee:decimal(feeNet),platformFeeGst:decimal(feeTax),platformFeeGstPercentage:decimal(feeGstBps),platformFeeCollected:decimal(feeNet+feeTax),finalCustomerPayable:decimal(total),commissionPercentage:pct,periyarCommission:decimal(commission),driverWalletDeduction:decimal(deduction),paymentRecipient:businessModel==='COMPANY'?'COMPANY':external?'DRIVER':null,companyCollection:decimal(businessModel==='COMPANY'?total:0n),netRetainedByDriverOrOwner:external?decimal(total-deduction):null,currency:'INR'};
 }
 export function publicInvoice(result){
  const {commissionEligibleAmount,commissionPercentage,periyarCommission,driverWalletDeduction,netRetainedByDriverOrOwner,...invoice}=result;invoice.components=Object.fromEntries(Object.entries(invoice.components).map(([key,{commissionEligible,...component}])=>[key,component]));return invoice;

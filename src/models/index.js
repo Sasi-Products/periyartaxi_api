@@ -99,3 +99,6 @@ export const {Snapshot:TripFinancialSnapshot,Obligation:TripWalletObligation,Adj
 
 import {phase1Models} from '../phase1/models.js';
 export const {Upi:VerifiedUpiDestination,Attempt:UpiPaymentAttempt,Evidence:UpiPaymentEvidence,Event:UpiPaymentStatusEvent,Exception:PaymentException,Work:CompanyDriverWorkVersion,Claim:UpiReferenceClaim}=phase1Models(sequelize);
+
+import {partnerModels} from '../partner/models.js';
+partnerModels(sequelize);

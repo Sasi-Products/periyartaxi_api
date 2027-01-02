@@ -1,3 +1,4 @@
+import partnerRoutes from './partner/routes.js';
 import corporateRoutes from './corporate/routes.js';
 import phase2OperationsRoutes from './phase2/operationsRoutes.js';
 import phase1WorkRoutes from './phase1/workRoutes.js';
@@ -68,6 +69,8 @@ app.use('/api/phase1/work',phase1WorkRoutes);
 app.use('/api/phase2/operations',phase2OperationsRoutes);
 app.use('/api/finance',financeRoutes);
 app.use('/api/business',businessRoutes);
+app.use('/api/partner',partnerRoutes);
+console.info('[PARTNER API] mounted /api/partner (public OTP)');
 app.use('/api/assignments', assignmentsRoutes);
 app.use('/api/locations', locationRoutes);
 app.use('/api/telematics', telematicsRoutes);
@@ -86,7 +89,7 @@ app.use('/api/places', placesRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/uploads', uploadsRoutes);
-app.use((req,res)=>res.status(404).json({error:'Route not found',path:req.path}));
+app.use((req,res)=>{console.warn('[API 404]',req.method,req.path);res.status(404).json({error:'Route not found',path:req.path});});
 app.use((err,req,res,next)=>{
  let status=err.status||500,message=err.message||'Unknown error';if(err instanceof UniqueConstraintError){status=409;message='A record with this unique value already exists'}if(err instanceof ValidationError){status=422;message=err.errors?.map(x=>x.message).join('; ')||message}if(err instanceof ForeignKeyConstraintError){status=422;message='Referenced record not found'}if(err.name==='MulterError'){status=400;message=err.message}if(message==='CORS origin blocked')status=403;
  const code=err.code && /^[A-Z_]{2,40}$/.test(err.code) && err.status ? err.code :

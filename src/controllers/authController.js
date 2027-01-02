@@ -23,7 +23,7 @@ export const login =wrap(async(req,res)=>{requireFields(req.body,['username','pa
 // Staging, manual and new-registration hashes must not be accepted by the normal SMS flow.
 const otpHashScope = staging => staging
   ? { [Op.like]: `${STAGING_HASH_PREFIX}%` }
-  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }, { [Op.notLike]: `${REGISTRATION_HASH_PREFIX}%` }, { [Op.notLike]: `${SUPPORT_LOGIN_PREFIX}%` }] };
+  : { [Op.and]: [{ [Op.notLike]: `${MANUAL_HASH_PREFIX}%` }, { [Op.notLike]: `${STAGING_HASH_PREFIX}%` }, { [Op.notLike]: `${REGISTRATION_HASH_PREFIX}%` }, { [Op.notLike]: `${SUPPORT_LOGIN_PREFIX}%` }, { [Op.notLike]: 'driver-otp:%' }, { [Op.notLike]: 'driver-demo-grant:%' }] };
 function otpTestMode() {
   const local = process.env.CUSTOMER_OTP_DELIVERY === 'local_console';
   if (local && !(process.env.NODE_ENV === 'development' && process.env.OTP_DEV_MODE === 'true' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_NAME === 'periyar_taxi_updated')) fail(503, 'Local console OTP unavailable');
@@ -61,7 +61,7 @@ export const otpRequest = wrap(async (req,res) => {
     } else res.json({message:'Private test OTP generated',expiresInSeconds:ttl,devOtp:code});
     return;
   }
-  try { await sendSms(m,code); } catch(e) { await record.destroy(); fail(503,'SMS delivery unavailable; configure provider'); }
+  try { await sendSms(m,code); } catch(e) { console.error('[CUSTOMER OTP] SMS failed',e.message); await record.destroy(); fail(503,'SMS delivery unavailable; configure provider'); }
   res.json({message:'If the mobile is reachable, an OTP has been sent',expiresInSeconds:ttl});
 });
 export const otpVerify = wrap(async (req,res) => {
